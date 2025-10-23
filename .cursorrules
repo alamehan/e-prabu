@@ -1,0 +1,31 @@
+# e-PRABU Development Rules
+
+## Context
+Reference: .ai-context/technical-documentation.md
+
+## Tech Stack (EXACT VERSIONS)
+- Next.js 14.2.5
+- TypeScript 5.x
+- tRPC 11.0.0
+- Prisma 5.19.0
+- PostgreSQL 16
+
+## Naming Convention
+- Database fields: snake_case (unit_satker, profile_picture_url)
+- TypeScript: camelCase for variables, PascalCase for components
+- Files: PascalCase for components, lowercase for utils
+
+## Business Logic
+- RAB calculation: subtotal + (subtotal × ppn%) = grand_total
+- AHS calculation: Σ(resource.price × coefficient)
+- Volume calculation: jumlah × volume = jumlah_volume
+
+## State Machine
+- DRAFT → MENUNGGU_APPROVAL → PROYEK_AKTIF → PROYEK_SELESAI
+- Rejection: MENUNGGU_APPROVAL → DRAFT
+
+## Always
+- Use exact field names from schema
+- No generic code - reference specific requirements
+- Activity logs for all CUD operations
+- Error messages in Indonesian
