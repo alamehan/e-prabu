@@ -107,9 +107,19 @@ export const authOptions: NextAuthOptions = {
   },
 };
 
-export const getServerAuthSession = (ctx: {
+/**
+ * Wrapper for `getServerSession` that works with App Router
+ * For Pages Router, pass { req, res }
+ * For App Router, call without arguments
+ */
+export const getServerAuthSession = (ctx?: {
   req: GetServerSidePropsContext["req"];
   res: GetServerSidePropsContext["res"];
 }) => {
-  return getServerSession(ctx.req, ctx.res, authOptions);
+  if (ctx) {
+    // Pages Router
+    return getServerSession(ctx.req, ctx.res, authOptions);
+  }
+  // App Router
+  return getServerSession(authOptions);
 };

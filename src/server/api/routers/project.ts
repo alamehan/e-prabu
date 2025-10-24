@@ -1,0 +1,581 @@
+import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import {
+  createTRPCRouter,
+  protectedProcedure,
+} from "~/server/api/trpc";
+import {
+  createProjectSchema,
+  updateProjectSchema,
+  rejectProjectSchema,
+} from "~/lib/validations";
+
+export const projectRouter = createTRPCRouter({
+  // ==========================================
+  // 1. GET ALL PROJECTS
+  // ==========================================
+  getAll: protectedProcedure.query(async ({ ctx }) => {
+    const isAtasan = ctx.session.user.role.name === "Atasan";
+
+    if (isAtasan) {
+      // Atasan: Return all projects
+      return await ctx.db.project.findMany({
+        include: {
+          owner: {
+            select: {
+              id: true,
+              full_name: true,
+              email: true,
+            },
+          },
+          approved_by: {
+            select: {
+              id: true,
+              full_name: true,
+              email: true,
+            },
+          },
+          _count: {
+            select: {
+              rab_items: true,
+            },
+          },
+        },
+        orderBy: {
+          created_at: "desc",
+        },
+      });
+    } else {
+      // Staf: Return only own projects
+      return await ctx.db.project.findMany({
+        where: {
+          owner_id: ctx.session.user.id,
+        },
+        include: {
+          owner: {
+            select: {
+              id: true,
+              full_name: true,
+              email: true,
+            },
+          },
+          approved_by: {
+            select: {
+              id: true,
+              full_name: true,
+              email: true,
+            },
+          },
+          _count: {
+            select: {
+              rab_items: true,
+            },
+          },
+        },
+        orderBy: {
+          created_at: "desc",
+        },
+      });
+    }
+  }),
+
+  // ==========================================
+  // 2. GET PROJECT BY ID
+  // ==========================================
+  getById: protectedProcedure
+    .input(z.object({ id: z.string().cuid() }))
+    .query(async ({ ctx, input }) => {
+      const isAtasan = ctx.session.user.role.name === "Atasan";
+
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.id },
+        include: {
+          owner: {
+            select: {
+              id: true,
+              full_name: true,
+              email: true,
+            },
+          },
+          approved_by: {
+            select: {
+              id: true,
+              full_name: true,
+              email: true,
+            },
+          },
+          rab_items: {
+            include: {
+              volume_details: {
+                orderBy: {
+                  sort_order: "asc",
+                },
+              },
+            },
+            orderBy: {
+              sort_order: "asc",
+            },
+          },
+          checklist_items: {
+            orderBy: {
+              sort_order: "asc",
+            },
+          },
+        },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      // Check permissions: Atasan can access all, Staf can only access own
+      if (!isAtasan && project.owner_id !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Anda tidak memiliki akses ke proyek ini",
+        });
+      }
+
+      return project;
+    }),
+
+  // ==========================================
+  // 3. CREATE PROJECT
+  // ==========================================
+  create: protectedProcedure
+    .input(createProjectSchema)
+    .mutation(async ({ ctx, input }) => {
+      const isStaf = ctx.session.user.role.name === "Staf";
+
+      if (!isStaf) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Hanya Staf yang dapat membuat proyek",
+        });
+      }
+
+      const project = await ctx.db.project.create({
+        data: {
+          ...input,
+          status: "DRAFT",
+          owner_id: ctx.session.user.id,
+          total_rab_value: 0,
+        },
+      });
+
+      // Create activity log
+      await ctx.db.activityLog.create({
+        data: {
+          user_id: ctx.session.user.id,
+          activity_type: "CREATE_PROJECT",
+          description: `Membuat proyek ${project.name}`,
+          details_after: project,
+        },
+      });
+
+      return project;
+    }),
+
+  // ==========================================
+  // 4. UPDATE PROJECT
+  // ==========================================
+  update: protectedProcedure
+    .input(
+      updateProjectSchema.extend({
+        id: z.string().cuid(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const { id, ...data } = input;
+      const isStaf = ctx.session.user.role.name === "Staf";
+      const isAtasan = ctx.session.user.role.name === "Atasan";
+
+      // Atasan cannot update projects
+      if (isAtasan) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Atasan tidak dapat mengubah proyek",
+        });
+      }
+
+      const existingProject = await ctx.db.project.findUnique({
+        where: { id },
+      });
+
+      if (!existingProject) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      // Staf can only update own projects
+      if (isStaf && existingProject.owner_id !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Anda tidak memiliki akses untuk mengubah proyek ini",
+        });
+      }
+
+      // Can only update if status is DRAFT
+      if (existingProject.status !== "DRAFT") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Proyek hanya dapat diubah saat status DRAFT",
+        });
+      }
+
+      const updatedProject = await ctx.db.project.update({
+        where: { id },
+        data,
+      });
+
+      // Create activity log
+      await ctx.db.activityLog.create({
+        data: {
+          user_id: ctx.session.user.id,
+          activity_type: "UPDATE_PROJECT",
+          description: `Mengubah proyek ${updatedProject.name}`,
+          details_before: existingProject,
+          details_after: updatedProject,
+        },
+      });
+
+      return updatedProject;
+    }),
+
+  // ==========================================
+  // 5. DELETE PROJECT
+  // ==========================================
+  delete: protectedProcedure
+    .input(z.object({ id: z.string().cuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const isStaf = ctx.session.user.role.name === "Staf";
+      const isAtasan = ctx.session.user.role.name === "Atasan";
+
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.id },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      // Staf can only delete own DRAFT projects
+      if (isStaf) {
+        if (project.owner_id !== ctx.session.user.id) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Anda tidak memiliki akses untuk menghapus proyek ini",
+          });
+        }
+
+        if (project.status !== "DRAFT") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Hanya proyek dengan status DRAFT yang dapat dihapus",
+          });
+        }
+      }
+
+      // Atasan can delete any project (no restrictions)
+
+      await ctx.db.project.delete({
+        where: { id: input.id },
+      });
+
+      // Create activity log
+      await ctx.db.activityLog.create({
+        data: {
+          user_id: ctx.session.user.id,
+          activity_type: "DELETE_PROJECT",
+          description: `Menghapus proyek ${project.name}`,
+          details_before: project,
+        },
+      });
+
+      return { message: "Proyek berhasil dihapus" };
+    }),
+
+  // ==========================================
+  // 6. SUBMIT PROJECT FOR APPROVAL
+  // ==========================================
+  submit: protectedProcedure
+    .input(z.object({ id: z.string().cuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const isStaf = ctx.session.user.role.name === "Staf";
+
+      if (!isStaf) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Hanya Staf yang dapat mengirim proyek untuk approval",
+        });
+      }
+
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.id },
+        include: {
+          rab_items: {
+            include: {
+              volume_details: true,
+            },
+          },
+        },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      // Check ownership
+      if (project.owner_id !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Anda tidak memiliki akses untuk mengirim proyek ini",
+        });
+      }
+
+      // Must be status DRAFT
+      if (project.status !== "DRAFT") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Proyek hanya dapat dikirim saat status DRAFT",
+        });
+      }
+
+      // Must have rab_items with volume > 0
+      const hasValidRABItems = project.rab_items.some(
+        (item) => Number(item.volume_total) > 0
+      );
+
+      if (!hasValidRABItems) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Proyek harus memiliki minimal 1 item RAB dengan volume > 0",
+        });
+      }
+
+      const updatedProject = await ctx.db.project.update({
+        where: { id: input.id },
+        data: {
+          status: "MENUNGGU_APPROVAL",
+          submitted_at: new Date(),
+        },
+      });
+
+      // Create activity log
+      await ctx.db.activityLog.create({
+        data: {
+          user_id: ctx.session.user.id,
+          activity_type: "SUBMIT_PROJECT",
+          description: `Mengirim proyek ${project.name} untuk approval`,
+          details_before: project,
+          details_after: updatedProject,
+        },
+      });
+
+      return updatedProject;
+    }),
+
+  // ==========================================
+  // 7. APPROVE PROJECT
+  // ==========================================
+  approve: protectedProcedure
+    .input(z.object({ id: z.string().cuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const isAtasan = ctx.session.user.role.name === "Atasan";
+
+      if (!isAtasan) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Hanya Atasan yang dapat menyetujui proyek",
+        });
+      }
+
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.id },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      // Must be status MENUNGGU_APPROVAL
+      if (project.status !== "MENUNGGU_APPROVAL") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Hanya proyek dengan status MENUNGGU_APPROVAL yang dapat disetujui",
+        });
+      }
+
+      const updatedProject = await ctx.db.project.update({
+        where: { id: input.id },
+        data: {
+          status: "PROYEK_AKTIF",
+          approved_by_id: ctx.session.user.id,
+          approved_at: new Date(),
+        },
+      });
+
+      // Create activity log
+      await ctx.db.activityLog.create({
+        data: {
+          user_id: ctx.session.user.id,
+          activity_type: "APPROVE_PROJECT",
+          description: `Menyetujui proyek ${project.name}`,
+          details_before: project,
+          details_after: updatedProject,
+        },
+      });
+
+      return updatedProject;
+    }),
+
+  // ==========================================
+  // 8. REJECT PROJECT
+  // ==========================================
+  reject: protectedProcedure
+    .input(rejectProjectSchema)
+    .mutation(async ({ ctx, input }) => {
+      const isAtasan = ctx.session.user.role.name === "Atasan";
+
+      if (!isAtasan) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Hanya Atasan yang dapat menolak proyek",
+        });
+      }
+
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.id },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      // Must be status MENUNGGU_APPROVAL
+      if (project.status !== "MENUNGGU_APPROVAL") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Hanya proyek dengan status MENUNGGU_APPROVAL yang dapat ditolak",
+        });
+      }
+
+      const updatedProject = await ctx.db.project.update({
+        where: { id: input.id },
+        data: {
+          status: "DRAFT",
+          rejection_reason: input.rejection_reason,
+          submitted_at: null,
+        },
+      });
+
+      // Create activity log
+      await ctx.db.activityLog.create({
+        data: {
+          user_id: ctx.session.user.id,
+          activity_type: "REJECT_PROJECT",
+          description: `Menolak proyek ${project.name} dengan alasan: ${input.rejection_reason}`,
+          details_before: project,
+          details_after: updatedProject,
+        },
+      });
+
+      return updatedProject;
+    }),
+
+  // ==========================================
+  // 9. COMPLETE PROJECT
+  // ==========================================
+  complete: protectedProcedure
+    .input(z.object({ id: z.string().cuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const isStaf = ctx.session.user.role.name === "Staf";
+
+      if (!isStaf) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Hanya Staf yang dapat menyelesaikan proyek",
+        });
+      }
+
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.id },
+        include: {
+          checklist_items: true,
+        },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      // Check ownership
+      if (project.owner_id !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Anda tidak memiliki akses untuk menyelesaikan proyek ini",
+        });
+      }
+
+      // Must be status PROYEK_AKTIF
+      if (project.status !== "PROYEK_AKTIF") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Hanya proyek dengan status PROYEK_AKTIF yang dapat diselesaikan",
+        });
+      }
+
+      // All checklist items must be filled (status must not be NA)
+      const allChecklistFilled = project.checklist_items.every(
+        (item) => item.status !== "NA"
+      );
+
+      if (!allChecklistFilled) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Semua item checklist harus diisi sebelum menyelesaikan proyek",
+        });
+      }
+
+      const updatedProject = await ctx.db.project.update({
+        where: { id: input.id },
+        data: {
+          status: "PROYEK_SELESAI",
+          completed_at: new Date(),
+        },
+      });
+
+      // Create activity log
+      await ctx.db.activityLog.create({
+        data: {
+          user_id: ctx.session.user.id,
+          activity_type: "COMPLETE_PROJECT",
+          description: `Menyelesaikan proyek ${project.name}`,
+          details_before: project,
+          details_after: updatedProject,
+        },
+      });
+
+      return updatedProject;
+    }),
+});
