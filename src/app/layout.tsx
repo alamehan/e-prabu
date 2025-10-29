@@ -4,6 +4,8 @@ import { GeistSans } from "geist/font/sans";
 import { type Metadata } from "next";
 
 import { TRPCReactProvider } from "~/trpc/react";
+import { ToastProvider } from "~/components/providers/toast-provider";
+import { SessionProvider } from "~/components/providers/session-provider";
 
 export const metadata: Metadata = {
   title: "Create T3 App",
@@ -13,11 +15,18 @@ export const metadata: Metadata = {
 
 export default function RootLayout({
   children,
-}: Readonly<{ children: React.ReactNode }>) {
+}: Readonly<{ 
+  children: React.ReactNode;
+}>) {
   return (
-    <html lang="en" className={`${GeistSans.variable}`}>
+    <html lang="id" className={`${GeistSans.variable}`}>
       <body>
-        <TRPCReactProvider>{children}</TRPCReactProvider>
+        <SessionProvider>
+          <TRPCReactProvider>
+            {children}
+            <ToastProvider />
+          </TRPCReactProvider>
+        </SessionProvider>
       </body>
     </html>
   );

@@ -10,10 +10,30 @@ export default async function StafDashboardPage() {
   }
 
   return (
-    <div className="p-8">
-      <h1 className="text-2xl font-bold">Dashboard Staf</h1>
-      <p className="mt-2 text-slate-600">Welcome, {session.user.name}</p>
-      <p className="text-sm text-slate-500">Role: {session.user.role.name}</p>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-3xl font-bold">Dashboard</h1>
+        <p className="text-slate-600">Kelola proyek dan RAB Anda</p>
+      </div>
+
+      <div className="grid gap-6 md:grid-cols-4">
+        <div className="rounded-lg border bg-white p-6">
+          <h3 className="text-sm font-medium text-slate-600">Draft</h3>
+          <p className="mt-2 text-3xl font-bold text-slate-600">0</p>
+        </div>
+        <div className="rounded-lg border bg-white p-6">
+          <h3 className="text-sm font-medium text-slate-600">Menunggu</h3>
+          <p className="mt-2 text-3xl font-bold text-amber-600">0</p>
+        </div>
+        <div className="rounded-lg border bg-white p-6">
+          <h3 className="text-sm font-medium text-slate-600">Aktif</h3>
+          <p className="mt-2 text-3xl font-bold text-green-600">0</p>
+        </div>
+        <div className="rounded-lg border bg-white p-6">
+          <h3 className="text-sm font-medium text-slate-600">Selesai</h3>
+          <p className="mt-2 text-3xl font-bold text-blue-600">0</p>
+        </div>
+      </div>
     </div>
   );
 }

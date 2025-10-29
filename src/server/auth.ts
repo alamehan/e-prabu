@@ -30,6 +30,8 @@ export const authOptions: NextAuthOptions = {
     session: async ({ session, token }) => {
       if (token && session.user) {
         session.user.id = token.id as string;
+        session.user.name = token.name as string;
+        session.user.email = token.email as string;
         session.user.role = token.role as {
           id: string;
           name: string;
@@ -38,7 +40,8 @@ export const authOptions: NextAuthOptions = {
       }
       return session;
     },
-    jwt: async ({ token, user }) => {
+    jwt: async ({ token, user, trigger }) => {
+      // On sign in, fetch user data from database
       if (user) {
         const dbUser = await db.user.findUnique({
           where: { id: user.id },
@@ -46,6 +49,8 @@ export const authOptions: NextAuthOptions = {
         });
         if (dbUser) {
           token.id = dbUser.id;
+          token.name = dbUser.full_name;
+          token.email = dbUser.email;
           token.role = {
             id: dbUser.role.id,
             name: dbUser.role.name,
@@ -53,6 +58,24 @@ export const authOptions: NextAuthOptions = {
           };
         }
       }
+      
+      // On session update (when updateSession is called), refetch from database
+      if (trigger === "update" && token.id) {
+        const dbUser = await db.user.findUnique({
+          where: { id: token.id as string },
+          include: { role: true },
+        });
+        if (dbUser) {
+          token.name = dbUser.full_name;
+          token.email = dbUser.email;
+          token.role = {
+            id: dbUser.role.id,
+            name: dbUser.role.name,
+            permissions: dbUser.role.permissions as string[],
+          };
+        }
+      }
+      
       return token;
     },
   },
