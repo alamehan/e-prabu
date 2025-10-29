@@ -80,7 +80,51 @@ export const rabRouter = createTRPCRouter({
         });
       }
 
-      // Create RAB item
+      // If pekerjaan_id is provided, fetch master data for snapshot
+      // DRAFT projects keep pekerjaan_id for relational sync
+      if (input.pekerjaan_id) {
+        const masterPekerjaan = await ctx.db.masterPekerjaan.findUnique({
+          where: { id: input.pekerjaan_id },
+          include: {
+            satuan: true,
+          },
+        });
+
+        if (!masterPekerjaan) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Pekerjaan master tidak ditemukan",
+          });
+        }
+
+        // Create RAB item with master data snapshot + keep relational link for DRAFT
+        const rabItem = await ctx.db.rABItem.create({
+          data: {
+            project_id: input.project_id,
+            pekerjaan_id: input.pekerjaan_id, // Keep relational for DRAFT
+            uraian_pekerjaan: masterPekerjaan.name, // Snapshot
+            harga_satuan: masterPekerjaan.unit_price, // Snapshot
+            satuan: masterPekerjaan.satuan?.symbol || "", // Snapshot
+            kategori_rab: input.kategori_rab,
+            sort_order: input.sort_order || 0,
+            volume_total: 0,
+            jumlah_biaya: 0,
+          },
+        });
+
+        await ctx.db.activityLog.create({
+          data: {
+            user_id: ctx.session.user.id,
+            activity_type: "CREATE_RAB_ITEM",
+            description: `Menambah item RAB dari master: ${rabItem.uraian_pekerjaan}`,
+            details_after: rabItem,
+          },
+        });
+
+        return rabItem;
+      }
+
+      // Manual entry (no pekerjaan_id)
       const rabItem = await ctx.db.rABItem.create({
         data: {
           ...input,
@@ -89,12 +133,11 @@ export const rabRouter = createTRPCRouter({
         },
       });
 
-      // Create activity log
       await ctx.db.activityLog.create({
         data: {
           user_id: ctx.session.user.id,
           activity_type: "CREATE_RAB_ITEM",
-          description: `Menambah item RAB: ${rabItem.uraian_pekerjaan}`,
+          description: `Menambah item RAB manual: ${rabItem.uraian_pekerjaan}`,
           details_after: rabItem,
         },
       });
@@ -147,17 +190,20 @@ export const rabRouter = createTRPCRouter({
         data,
       });
 
-      // If harga_satuan changed, recalculate jumlah_biaya and project total
-      if (data.harga_satuan !== undefined) {
-        const newJumlahBiaya = calculateJumlahBiaya(
-          data.harga_satuan,
-          updatedItem.volume_total
-        );
+      // If harga_satuan or volume_total or jumlah_biaya changed, recalculate project total
+      if (data.harga_satuan !== undefined || data.volume_total !== undefined || data.jumlah_biaya !== undefined) {
+        // If harga_satuan changed, recalculate jumlah_biaya
+        if (data.harga_satuan !== undefined) {
+          const newJumlahBiaya = calculateJumlahBiaya(
+            data.harga_satuan,
+            updatedItem.volume_total
+          );
 
-        await ctx.db.rABItem.update({
-          where: { id },
-          data: { jumlah_biaya: newJumlahBiaya },
-        });
+          await ctx.db.rABItem.update({
+            where: { id },
+            data: { jumlah_biaya: newJumlahBiaya },
+          });
+        }
 
         // Recalculate project total
         await recalculateProjectTotal(ctx, existingItem.project_id);
@@ -432,7 +478,83 @@ export const rabRouter = createTRPCRouter({
     }),
 
   // ==========================================
-  // 8. GET RAB TOTALS
+  // 8. BULK UPDATE VOLUME DETAILS FOR ITEM
+  // ==========================================
+  updateVolumeDetailsForItem: protectedProcedure
+    .input(z.object({
+      rab_item_id: z.string().cuid(),
+      volume_details: z.array(z.object({
+        keterangan: z.string().optional().default(""),
+        jumlah: z.number().default(0),
+        volume: z.number().default(0),
+        jumlah_volume: z.number().default(0),
+      })),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      // Get RAB item with project
+      const rabItem = await ctx.db.rABItem.findUnique({
+        where: { id: input.rab_item_id },
+        include: {
+          project: true,
+        },
+      });
+
+      if (!rabItem) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Item RAB tidak ditemukan",
+        });
+      }
+
+      // Project must be DRAFT
+      if (rabItem.project.status !== "DRAFT") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Volume detail hanya dapat diubah pada proyek dengan status DRAFT",
+        });
+      }
+
+      // User must be owner
+      if (rabItem.project.owner_id !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Anda tidak memiliki akses untuk mengubah volume detail pada proyek ini",
+        });
+      }
+
+      // Use transaction for bulk update
+      await ctx.db.$transaction(async (tx) => {
+        // 1. Delete all existing volume details for this RAB item
+        await tx.volumeDetail.deleteMany({
+          where: { rab_item_id: input.rab_item_id },
+        });
+
+        // 2. Create new volume details
+        if (input.volume_details.length > 0) {
+          await tx.volumeDetail.createMany({
+            data: input.volume_details.map((detail, index) => ({
+              rab_item_id: input.rab_item_id,
+              keterangan: detail.keterangan || "",
+              jumlah: detail.jumlah || 0,
+              volume: detail.volume || 0,
+              jumlah_volume: detail.jumlah_volume || 0,
+              sort_order: index,
+            })),
+          });
+        }
+
+        // 3. Recalculate RAB item totals
+        await recalculateRABItemTotals(tx, input.rab_item_id);
+
+        // 4. Recalculate project total
+        await recalculateProjectTotalTx(tx, rabItem.project_id);
+      });
+
+      return { message: "Volume detail berhasil diperbarui" };
+    }),
+
+  // ==========================================
+  // 9. GET RAB TOTALS
   // ==========================================
   getRABTotals: protectedProcedure
     .input(z.object({ project_id: z.string().cuid() }))
@@ -560,4 +682,202 @@ async function recalculateProjectTotal(
     where: { id: projectId },
     data: { total_rab_value: grand_total },
   });
+}
+
+// ==========================================
+// HELPER: FREEZE RAB ITEMS (Status Change)
+// ==========================================
+// NOTE: This function now just ensures snapshot data is current
+// We keep pekerjaan_id intact - freeze is determined by project.status
+// DRAFT = sync enabled, Non-DRAFT = sync disabled
+export async function freezeRABItems(ctx: any, projectId: string): Promise<void> {
+  // Get all RAB items with pekerjaan_id (relational items)
+  const rabItems = await ctx.db.rABItem.findMany({
+    where: {
+      project_id: projectId,
+      pekerjaan_id: { not: null },
+    },
+    include: {
+      pekerjaan: {
+        include: {
+          satuan: true,
+        },
+      },
+    },
+  });
+
+  // Ensure snapshot data is up-to-date before freeze
+  // Keep pekerjaan_id so it can be re-activated if project returns to DRAFT
+  for (const item of rabItems) {
+    if (!item.pekerjaan) continue;
+
+    await ctx.db.rABItem.update({
+      where: { id: item.id },
+      data: {
+        // Keep pekerjaan_id intact for potential unfreeze
+        uraian_pekerjaan: item.pekerjaan.name,
+        harga_satuan: item.pekerjaan.unit_price,
+        satuan: item.pekerjaan.satuan?.symbol || item.satuan,
+      },
+    });
+  }
+}
+
+// ==========================================
+// HELPER: SYNC MASTER DATA TO DRAFT RABS
+// ==========================================
+// Call this when master pekerjaan data changes
+export async function syncMasterDataToDraftRABs(
+  ctx: any,
+  pekerjaanId: string
+): Promise<number> {
+  // Get updated master data
+  const masterPekerjaan = await ctx.db.masterPekerjaan.findUnique({
+    where: { id: pekerjaanId },
+    include: {
+      satuan: true,
+    },
+  });
+
+  if (!masterPekerjaan) return 0;
+
+  // Find all DRAFT projects using this pekerjaan
+  const draftRABItems = await ctx.db.rABItem.findMany({
+    where: {
+      pekerjaan_id: pekerjaanId,
+      project: {
+        status: "DRAFT",
+      },
+    },
+    include: {
+      project: true,
+    },
+  });
+
+  // Update snapshot data for each DRAFT RAB item
+  for (const item of draftRABItems) {
+    await ctx.db.rABItem.update({
+      where: { id: item.id },
+      data: {
+        uraian_pekerjaan: masterPekerjaan.name,
+        harga_satuan: masterPekerjaan.unit_price,
+        satuan: masterPekerjaan.satuan?.symbol || item.satuan,
+      },
+    });
+
+    // Recalculate jumlah_biaya
+    const updatedItem = await ctx.db.rABItem.findUnique({
+      where: { id: item.id },
+      include: {
+        volume_details: true,
+      },
+    });
+
+    if (updatedItem) {
+      const volume_total = calculateTotalVolume(updatedItem.volume_details);
+      const jumlah_biaya = calculateJumlahBiaya(
+        updatedItem.harga_satuan,
+        volume_total
+      );
+
+      await ctx.db.rABItem.update({
+        where: { id: item.id },
+        data: {
+          volume_total,
+          jumlah_biaya,
+        },
+      });
+
+      // Recalculate project total
+      await recalculateProjectTotal(ctx, item.project_id);
+    }
+  }
+
+  return draftRABItems.length;
+}
+
+// ==========================================
+// HELPER: SYNC PROJECT RAB ITEMS (Unfreeze)
+// ==========================================
+// Call this when project is rejected and returns to DRAFT
+// Syncs all RAB items with their master data to catch up with changes during freeze
+export async function syncProjectRABItemsWithMaster(
+  ctx: any,
+  projectId: string
+): Promise<number> {
+  // Get project to verify it's DRAFT
+  const project = await ctx.db.project.findUnique({
+    where: { id: projectId },
+  });
+
+  if (!project || project.status !== "DRAFT") {
+    return 0; // Only sync DRAFT projects
+  }
+
+  // Get all RAB items with pekerjaan_id
+  const rabItems = await ctx.db.rABItem.findMany({
+    where: {
+      project_id: projectId,
+      pekerjaan_id: { not: null },
+    },
+  });
+
+  let syncedCount = 0;
+
+  // Sync each item with its master data
+  for (const item of rabItems) {
+    if (!item.pekerjaan_id) continue;
+
+    const masterPekerjaan = await ctx.db.masterPekerjaan.findUnique({
+      where: { id: item.pekerjaan_id },
+      include: {
+        satuan: true,
+      },
+    });
+
+    if (!masterPekerjaan) continue;
+
+    // Update snapshot data with current master data
+    await ctx.db.rABItem.update({
+      where: { id: item.id },
+      data: {
+        uraian_pekerjaan: masterPekerjaan.name,
+        harga_satuan: masterPekerjaan.unit_price,
+        satuan: masterPekerjaan.satuan?.symbol || item.satuan,
+      },
+    });
+
+    // Recalculate jumlah_biaya
+    const updatedItem = await ctx.db.rABItem.findUnique({
+      where: { id: item.id },
+      include: {
+        volume_details: true,
+      },
+    });
+
+    if (updatedItem) {
+      const volume_total = calculateTotalVolume(updatedItem.volume_details);
+      const jumlah_biaya = calculateJumlahBiaya(
+        updatedItem.harga_satuan,
+        volume_total
+      );
+
+      await ctx.db.rABItem.update({
+        where: { id: item.id },
+        data: {
+          volume_total,
+          jumlah_biaya,
+        },
+      });
+    }
+
+    syncedCount++;
+  }
+
+  // Recalculate project total
+  if (syncedCount > 0) {
+    await recalculateProjectTotal(ctx, projectId);
+  }
+
+  return syncedCount;
 }

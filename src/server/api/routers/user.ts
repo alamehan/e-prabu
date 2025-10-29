@@ -358,6 +358,13 @@ export const userRouter = createTRPCRouter({
   // 8. GET ALL ROLES
   getAllRoles: protectedProcedure.query(async ({ ctx }) => {
     return await ctx.db.role.findMany({
+      include: {
+        _count: {
+          select: {
+            users: true,
+          },
+        },
+      },
       orderBy: {
         name: "asc",
       },

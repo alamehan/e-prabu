@@ -9,6 +9,7 @@ import {
   updateProjectSchema,
   rejectProjectSchema,
 } from "~/lib/validations";
+import { freezeRABItems, syncProjectRABItemsWithMaster } from "./rab";
 
 export const projectRouter = createTRPCRouter({
   // ==========================================
@@ -364,6 +365,10 @@ export const projectRouter = createTRPCRouter({
         });
       }
 
+      // FREEZE RAB ITEMS (DRAFT → MENUNGGU_APPROVAL)
+      // Convert relational data to snapshot for data integrity
+      await freezeRABItems(ctx, input.id);
+
       const updatedProject = await ctx.db.project.update({
         where: { id: input.id },
         data: {
@@ -377,7 +382,7 @@ export const projectRouter = createTRPCRouter({
         data: {
           user_id: ctx.session.user.id,
           activity_type: "SUBMIT_PROJECT",
-          description: `Mengirim proyek ${project.name} untuk approval`,
+          description: `Mengirim proyek ${project.name} untuk approval. RAB items di-freeze.`,
           details_before: project,
           details_after: updatedProject,
         },
@@ -486,12 +491,16 @@ export const projectRouter = createTRPCRouter({
         },
       });
 
+      // SYNC RAB ITEMS WITH MASTER DATA (Unfreeze & Catch-up)
+      // This syncs all RAB items with master data to catch up with changes during freeze
+      const syncedCount = await syncProjectRABItemsWithMaster(ctx, input.id);
+
       // Create activity log
       await ctx.db.activityLog.create({
         data: {
           user_id: ctx.session.user.id,
           activity_type: "REJECT_PROJECT",
-          description: `Menolak proyek ${project.name} dengan alasan: ${input.rejection_reason}`,
+          description: `Menolak proyek ${project.name} dengan alasan: ${input.rejection_reason}. ${syncedCount} RAB items di-sync dengan master data.`,
           details_before: project,
           details_after: updatedProject,
         },

@@ -45,6 +45,9 @@ export const createRABItemSchema = z.object({
 
 export const updateRABItemSchema = createRABItemSchema.partial().extend({
   id: z.string().cuid(),
+  volume_total: z.number().optional(),
+  jumlah_biaya: z.number().optional(),
+  volume_details: z.any().optional(),
 });
 
 export const createVolumeDetailSchema = z.object({

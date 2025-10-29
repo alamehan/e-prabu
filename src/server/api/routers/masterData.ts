@@ -19,6 +19,7 @@ import {
   updateAHSComponentSchema,
 } from "~/lib/validations";
 import { calculateAHSUnitPrice } from "~/lib/calculations";
+import { syncMasterDataToDraftRABs } from "./rab";
 
 // ==========================================
 // MIDDLEWARE: ATASAN ONLY
@@ -666,11 +667,14 @@ export const masterDataRouter = createTRPCRouter({
         data,
       });
 
+      // Sync changes to DRAFT RAB items
+      const syncedCount = await syncMasterDataToDraftRABs(ctx, id);
+
       await ctx.db.activityLog.create({
         data: {
           user_id: ctx.session.user.id,
           activity_type: "UPDATE_PEKERJAAN",
-          description: `Mengubah pekerjaan: ${updated.name}`,
+          description: `Mengubah pekerjaan: ${updated.name}. Sync ke ${syncedCount} RAB DRAFT.`,
           details_before: existing,
           details_after: updated,
         },
@@ -693,35 +697,28 @@ export const masterDataRouter = createTRPCRouter({
         });
       }
 
-      // Check dependencies by project status
-      const rabItems = await ctx.db.rABItem.findMany({
+      // Check dependencies (only external usage, not internal components)
+      const rabCount = await ctx.db.rABItem.count({
         where: { pekerjaan_id: input.id },
-        include: {
-          project: {
-            select: { status: true },
-          },
-        },
       });
 
-      const statusCounts = rabItems.reduce(
-        (acc, item) => {
-          acc[item.project.status] = (acc[item.project.status] || 0) + 1;
-          return acc;
-        },
-        {} as Record<string, number>
-      );
+      if (rabCount > 0) {
+        // Get unique project count for better info
+        const projects = await ctx.db.rABItem.findMany({
+          where: { pekerjaan_id: input.id },
+          select: { project_id: true },
+          distinct: ['project_id'],
+        });
 
-      const hasActiveOrCompleted =
-        (statusCounts.PROYEK_AKTIF || 0) + (statusCounts.PROYEK_SELESAI || 0);
+        const projectCount = projects.length;
 
-      if (hasActiveOrCompleted > 0) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `Tidak dapat menghapus. Digunakan oleh ${statusCounts.PROYEK_AKTIF || 0} proyek aktif dan ${statusCounts.PROYEK_SELESAI || 0} proyek selesai.`,
+          message: `Tidak dapat menghapus. Digunakan oleh ${rabCount} RAB items di ${projectCount} proyek.`,
         });
       }
 
-      // Only draft projects - allow delete
+      // Delete pekerjaan (AHS components will cascade delete automatically)
       await ctx.db.masterPekerjaan.delete({
         where: { id: input.id },
       });
@@ -875,11 +872,14 @@ export const masterDataRouter = createTRPCRouter({
 
       const newUnitPrice = await recalculatePekerjaanUnitPrice(ctx, input.pekerjaan_id);
 
+      // Sync price change to DRAFT RAB items
+      const syncedCount = await syncMasterDataToDraftRABs(ctx, input.pekerjaan_id);
+
       await ctx.db.activityLog.create({
         data: {
           user_id: ctx.session.user.id,
           activity_type: "RECALCULATE_UNIT_PRICE",
-          description: `Menghitung ulang harga satuan pekerjaan: ${pekerjaan.name}`,
+          description: `Menghitung ulang harga satuan pekerjaan: ${pekerjaan.name}. Sync ke ${syncedCount} RAB DRAFT.`,
           details_before: { unit_price: pekerjaan.unit_price },
           details_after: { unit_price: newUnitPrice },
         },

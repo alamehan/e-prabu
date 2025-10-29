@@ -11,39 +11,84 @@ async function main() {
   // ==========================================
   const atasanRole = await prisma.role.upsert({
     where: { name: "Atasan" },
-    update: {},
+    update: {
+      permissions: [
+        // Users - Full Access
+        "users.create",
+        "users.read",
+        "users.update",
+        "users.delete",
+        // Projects - Full Access
+        "projects.create",
+        "projects.read",
+        "projects.update",
+        "projects.delete",
+        "projects.approve",
+        "projects.reject",
+        // Master Data - Full Access
+        "master.create",
+        "master.read",
+        "master.update",
+        "master.delete",
+        // Settings - Full Access
+        "settings.read",
+        "settings.update",
+        // Logs - Read Access
+        "logs.read",
+      ],
+    },
     create: {
       name: "Atasan",
       description: "Manager dengan full access",
       permissions: [
-        "users:*",
-        "projects:read_all",
-        "projects:approve",
-        "projects:reject",
-        "projects:delete_all",
-        "master_data:*",
-        "settings:*",
-        "reports:*",
-        "logs:read",
+        // Users - Full Access
+        "users.create",
+        "users.read",
+        "users.update",
+        "users.delete",
+        // Projects - Full Access
+        "projects.create",
+        "projects.read",
+        "projects.update",
+        "projects.delete",
+        "projects.approve",
+        "projects.reject",
+        // Master Data - Full Access
+        "master.create",
+        "master.read",
+        "master.update",
+        "master.delete",
+        // Settings - Full Access
+        "settings.read",
+        "settings.update",
+        // Logs - Read Access
+        "logs.read",
       ],
     },
   });
 
   const stafRole = await prisma.role.upsert({
     where: { name: "Staf" },
-    update: {},
+    update: {
+      permissions: [
+        // Projects - Limited (Own Projects Only)
+        "projects.create",
+        "projects.read",
+        "projects.update",
+        // Master Data - Read Only
+        "master.read",
+      ],
+    },
     create: {
       name: "Staf",
       description: "Staff dengan limited access",
       permissions: [
-        "profile:update_own",
-        "projects:create",
-        "projects:read_own",
-        "projects:update_own_draft",
-        "projects:delete_own_draft",
-        "rab:manage_own_draft",
-        "checklist:fill_own_active",
-        "master_data:read",
+        // Projects - Limited (Own Projects Only)
+        "projects.create",
+        "projects.read",
+        "projects.update",
+        // Master Data - Read Only
+        "master.read",
       ],
     },
   });
