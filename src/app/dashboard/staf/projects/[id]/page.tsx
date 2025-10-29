@@ -5,6 +5,7 @@ import { useRouter, useParams } from "next/navigation";
 import { api } from "~/trpc/react";
 import { RABBuilder } from "~/components/rab/rab-builder";
 import { ProjectInfo } from "~/components/project/project-info";
+import { ChecklistForm } from "~/components/project/checklist-form";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
@@ -20,6 +21,7 @@ export default function ProjectDetailPage() {
 
   const isDraft = project?.status === "DRAFT";
   const isLocked = !isDraft;
+  const showChecklistTab = project?.status === "PROYEK_AKTIF" || project?.status === "PROYEK_SELESAI";
 
   const getStatusBadge = (status: string): { label: string; className: string } => {
     const config: Record<string, { label: string; className: string }> = {
@@ -99,7 +101,7 @@ export default function ProjectDetailPage() {
         <TabsList>
           <TabsTrigger value="info">Informasi Proyek</TabsTrigger>
           <TabsTrigger value="rab">Detail RAB</TabsTrigger>
-          {!isDraft && <TabsTrigger value="checklist">Form Checklist</TabsTrigger>}
+          {showChecklistTab && <TabsTrigger value="checklist">Form Checklist</TabsTrigger>}
         </TabsList>
 
         {/* Tab: Informasi Proyek */}
@@ -113,11 +115,11 @@ export default function ProjectDetailPage() {
         </TabsContent>
 
         {/* Tab: Form Checklist */}
-        <TabsContent value="checklist">
-          <div className="rounded-lg border bg-white p-12 text-center">
-            <p className="text-slate-600">Form checklist akan ditampilkan setelah proyek disetujui</p>
-          </div>
-        </TabsContent>
+        {showChecklistTab && (
+          <TabsContent value="checklist">
+            <ChecklistForm project={project} onUpdate={refetch} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

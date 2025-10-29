@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Eye } from "lucide-react";
+import { Eye, CheckCircle2, AlertCircle } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -181,6 +181,55 @@ export function ProjectReviewModal({
                 </div>
               )}
             </div>
+
+            {/* Checklist Results (if completed) */}
+            {project.status === "PROYEK_SELESAI" && (project.checklist_items?.length ?? 0) > 0 && (
+              <div className="space-y-4">
+                <h3 className="text-lg font-semibold">Hasil Checklist</h3>
+                <div className="rounded-lg border bg-white overflow-hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-12">No</TableHead>
+                        <TableHead>Uraian Pekerjaan</TableHead>
+                        <TableHead className="text-center w-32">Bobot</TableHead>
+                        <TableHead className="text-center w-24">Satuan</TableHead>
+                        <TableHead className="text-center w-40">Status</TableHead>
+                        <TableHead className="w-64">Keterangan</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(project.checklist_items ?? []).map((item, index) => (
+                        <TableRow key={item.id}>
+                          <TableCell className="text-center">{index + 1}</TableCell>
+                          <TableCell className="font-medium">{item.item_description}</TableCell>
+                          <TableCell className="text-center">{Number(item.bobot).toFixed(2)}</TableCell>
+                          <TableCell className="text-center">{item.satuan}</TableCell>
+                          <TableCell className="text-center">
+                            {item.status === "SESUAI" ? (
+                              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-700">
+                                <CheckCircle2 className="h-3 w-3" />
+                                Sesuai
+                              </span>
+                            ) : item.status === "TIDAK_SESUAI" ? (
+                              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-700">
+                                <AlertCircle className="h-3 w-3" />
+                                Tidak Sesuai
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-xs">-</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-sm text-slate-600">
+                            {item.keterangan || <span className="text-slate-400">-</span>}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Action Buttons */}

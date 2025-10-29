@@ -119,7 +119,7 @@ export const projectRouter = createTRPCRouter({
           },
           checklist_items: {
             orderBy: {
-              sort_order: "asc",
+              created_at: "asc",
             },
           },
         },
@@ -510,10 +510,24 @@ export const projectRouter = createTRPCRouter({
     }),
 
   // ==========================================
-  // 9. COMPLETE PROJECT
+  // 9. COMPLETE PROJECT (with Checklist)
   // ==========================================
   complete: protectedProcedure
-    .input(z.object({ id: z.string().cuid() }))
+    .input(
+      z.object({
+        project_id: z.string().cuid(),
+        items: z.array(
+          z.object({
+            item_description: z.string(),
+            bobot: z.number(),
+            satuan: z.string(),
+            status: z.enum(["SESUAI", "TIDAK_SESUAI", "NA"]),
+            keterangan: z.string().nullable(),
+            sort_order: z.number(),
+          })
+        ),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       const isStaf = ctx.session.user.role.name === "Staf";
 
@@ -525,10 +539,7 @@ export const projectRouter = createTRPCRouter({
       }
 
       const project = await ctx.db.project.findUnique({
-        where: { id: input.id },
-        include: {
-          checklist_items: true,
-        },
+        where: { id: input.project_id },
       });
 
       if (!project) {
@@ -554,23 +565,35 @@ export const projectRouter = createTRPCRouter({
         });
       }
 
-      // All checklist items must be filled (status must not be NA)
-      const allChecklistFilled = project.checklist_items.every(
-        (item) => item.status !== "NA"
+      // Validate: at least one item must be SESUAI or TIDAK_SESUAI
+      const hasValidStatus = input.items.some(
+        (item) => item.status === "SESUAI" || item.status === "TIDAK_SESUAI"
       );
 
-      if (!allChecklistFilled) {
+      if (!hasValidStatus) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "Semua item checklist harus diisi sebelum menyelesaikan proyek",
+          message: "Minimal satu item harus ditandai Sesuai atau Tidak Sesuai",
         });
       }
 
+      // Update project status and create checklist items
       const updatedProject = await ctx.db.project.update({
-        where: { id: input.id },
+        where: { id: input.project_id },
         data: {
           status: "PROYEK_SELESAI",
           completed_at: new Date(),
+          checklist_items: {
+            deleteMany: {}, // Clear old items if any
+            create: input.items.map((item) => ({
+              item_description: item.item_description,
+              bobot: item.bobot,
+              satuan: item.satuan,
+              status: item.status,
+              keterangan: item.keterangan,
+              sort_order: item.sort_order,
+            })),
+          },
         },
       });
 
@@ -586,5 +609,103 @@ export const projectRouter = createTRPCRouter({
       });
 
       return updatedProject;
+    }),
+
+  // ==========================================
+  // 10. UPDATE CHECKLIST
+  // ==========================================
+  updateChecklist: protectedProcedure
+    .input(
+      z.object({
+        project_id: z.string().cuid(),
+        items: z.array(
+          z.object({
+            item_description: z.string(),
+            bobot: z.number(),
+            satuan: z.string(),
+            status: z.enum(["SESUAI", "TIDAK_SESUAI", "NA"]),
+            keterangan: z.string().nullable(),
+            sort_order: z.number(),
+          })
+        ),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const isStaf = ctx.session.user.role.name === "Staf";
+
+      if (!isStaf) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Hanya Staf yang dapat memperbarui checklist",
+        });
+      }
+
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.project_id },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      // Check ownership
+      if (project.owner_id !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Anda tidak memiliki akses untuk memperbarui checklist proyek ini",
+        });
+      }
+
+      // Must be completed
+      if (project.status !== "PROYEK_SELESAI") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Hanya proyek yang sudah selesai yang dapat diupdate checklistnya",
+        });
+      }
+
+      // Validate: at least one item must be SESUAI or TIDAK_SESUAI
+      const hasValidStatus = input.items.some(
+        (item) => item.status === "SESUAI" || item.status === "TIDAK_SESUAI"
+      );
+
+      if (!hasValidStatus) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Minimal satu item harus ditandai Sesuai atau Tidak Sesuai",
+        });
+      }
+
+      // Update checklist items
+      await ctx.db.project.update({
+        where: { id: input.project_id },
+        data: {
+          checklist_items: {
+            deleteMany: {},
+            create: input.items.map((item) => ({
+              item_description: item.item_description,
+              bobot: item.bobot,
+              satuan: item.satuan,
+              status: item.status,
+              keterangan: item.keterangan,
+              sort_order: item.sort_order,
+            })),
+          },
+        },
+      });
+
+      // Create activity log
+      await ctx.db.activityLog.create({
+        data: {
+          user_id: ctx.session.user.id,
+          activity_type: "UPDATE_CHECKLIST",
+          description: `Memperbarui checklist proyek ${project.name}`,
+        },
+      });
+
+      return { success: true };
     }),
 });

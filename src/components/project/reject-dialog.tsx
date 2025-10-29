@@ -12,16 +12,11 @@ import {
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
 import { Label } from "~/components/ui/label";
-import { api } from "~/trpc/react";
+import { api, type RouterOutputs } from "~/trpc/react";
 import { toast } from "sonner";
 
-type Project = {
-  id: string;
-  name: string;
-};
-
 interface RejectDialogProps {
-  project: Project;
+  project: RouterOutputs["project"]["getById"];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;

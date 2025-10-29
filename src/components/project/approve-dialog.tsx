@@ -12,18 +12,12 @@ import {
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Label } from "~/components/ui/label";
-import { api } from "~/trpc/react";
+import { api, type RouterOutputs } from "~/trpc/react";
 import { toast } from "sonner";
 import { formatCurrency } from "~/lib/utils";
 
-type Project = {
-  id: string;
-  name: string;
-  total_rab_value: string | number;
-};
-
 interface ApproveDialogProps {
-  project: Project;
+  project: RouterOutputs["project"]["getById"];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
