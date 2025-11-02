@@ -1,6 +1,7 @@
 "use client";
 
 import { signOut, useSession } from "next-auth/react";
+import { useRouter } from "next/navigation";
 import { Avatar, AvatarFallback } from "~/components/ui/avatar";
 import {
   DropdownMenu,
@@ -10,12 +11,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { IconLogout, IconUser } from "@tabler/icons-react";
+import { IconLogout, IconUser, IconBook } from "@tabler/icons-react";
 import { useProfileModal } from "~/contexts/profile-modal-context";
 
 export function UserMenu() {
   const { data: session } = useSession();
   const { openModal } = useProfileModal();
+  const router = useRouter();
   
   if (!session?.user) {
     return null;
@@ -50,6 +52,14 @@ export function UserMenu() {
         <DropdownMenuItem onClick={openModal}>
           <IconUser className="mr-2 h-4 w-4" />
           Edit Profil
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => router.push("/dashboard/user-guide")}>
+          <IconBook className="mr-2 h-4 w-4" />
+          Panduan Pengguna
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => window.open("/", "_blank")}>
+          <IconBook className="mr-2 h-4 w-4" />
+          Landing Page
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
