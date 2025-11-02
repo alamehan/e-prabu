@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Eye, CheckCircle2, AlertCircle } from "lucide-react";
+import { Eye, CheckCircle2, AlertCircle, Printer } from "lucide-react";
+import { toast } from "sonner";
+import { generateRABPDF } from "~/components/pdf/rab-pdf";
 import {
   Dialog,
   DialogContent,
@@ -43,16 +45,47 @@ export function ProjectReviewModal({
 }: ProjectReviewModalProps) {
   const [showApproveDialog, setShowApproveDialog] = useState(false);
   const [showRejectDialog, setShowRejectDialog] = useState(false);
+  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
 
   if (!project) return null;
 
   const canApproveOrReject = project.status === "MENUNGGU_APPROVAL";
 
-  // Calculate PPN (10%) and Grand Total
-  const subtotal = typeof project.total_rab_value === "object" 
-    ? parseFloat(project.total_rab_value.toString()) 
-    : Number(project.total_rab_value) || 0;
-  const ppn = subtotal * 0.1;
+  const handlePrintRAB = async () => {
+    setIsGeneratingPDF(true);
+    toast.loading("Generating PDF...", { id: "pdf-generation" });
+    
+    try {
+      const result = await generateRABPDF(project);
+      
+      if (result.success) {
+        toast.success(`PDF berhasil diunduh: ${result.filename}`, { id: "pdf-generation" });
+      } else {
+        toast.error(`Gagal generate PDF: ${result.error}`, { id: "pdf-generation" });
+      }
+    } catch (error) {
+      toast.error("Terjadi kesalahan saat generate PDF", { id: "pdf-generation" });
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  };
+
+  // Calculate CORRECT subtotal from RAB items
+  const subtotal = project.rab_items.reduce((sum, item) => {
+    const value = typeof item.jumlah_biaya === "object" 
+      ? parseFloat(item.jumlah_biaya.toString()) 
+      : Number(item.jumlah_biaya);
+    return sum + value;
+  }, 0);
+  
+  // Use frozen PPN percentage from project (set during submit)
+  const ppnPercentage = project.ppn_percentage
+    ? (typeof project.ppn_percentage === "object"
+      ? parseFloat(project.ppn_percentage.toString())
+      : Number(project.ppn_percentage))
+    : 11; // Default fallback
+  
+  const ppn = subtotal * (ppnPercentage / 100);
   const grandTotal = subtotal + ppn;
 
   return (
@@ -163,7 +196,7 @@ export function ProjectReviewModal({
                         <span className="font-medium">{formatCurrency(subtotal)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-sm">PPN 10%:</span>
+                        <span className="text-sm">PPN {ppnPercentage}%:</span>
                         <span className="font-medium">{formatCurrency(ppn)}</span>
                       </div>
                       <div className="flex justify-between border-t pt-2">
@@ -233,10 +266,19 @@ export function ProjectReviewModal({
           </div>
 
           {/* Action Buttons */}
-          <div className="flex justify-end gap-2 pt-4 border-t">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Tutup
+          <div className="flex justify-between items-center pt-4 border-t">
+            <Button
+              variant="outline"
+              onClick={handlePrintRAB}
+              disabled={isGeneratingPDF}
+            >
+              <Printer className="h-4 w-4 mr-2" />
+              {isGeneratingPDF ? "Generating..." : "Print RAB"}
             </Button>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                Tutup
+              </Button>
             {canApproveOrReject && (
               <>
                 <Button
@@ -253,6 +295,7 @@ export function ProjectReviewModal({
                 </Button>
               </>
             )}
+            </div>
           </div>
         </DialogContent>
       </Dialog>

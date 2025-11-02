@@ -101,10 +101,26 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
       const value = typeof item.jumlah_biaya === "object" ? parseFloat(item.jumlah_biaya.toString()) : Number(item.jumlah_biaya);
       return sum + value;
     }, 0);
-    const ppnPercentage = settingsData?.ppn_percentage ? parseFloat(settingsData.ppn_percentage) : 11;
+    
+    // Determine PPN percentage based on project status:
+    // - DRAFT: Use live settings (can change)
+    // - Non-DRAFT: Use frozen values (document integrity)
+    let ppnPercentage: number;
+    if (isDraft) {
+      // DRAFT: Use live settings
+      ppnPercentage = settingsData?.ppn_percentage ? parseFloat(settingsData.ppn_percentage) : 11;
+    } else {
+      // Non-DRAFT: Use frozen values from project
+      ppnPercentage = project.ppn_percentage 
+        ? (typeof project.ppn_percentage === "object" 
+          ? parseFloat(project.ppn_percentage.toString()) 
+          : Number(project.ppn_percentage))
+        : 11;
+    }
+    
     const ppn = subtotal * (ppnPercentage / 100);
     return { subtotal, ppn, grandTotal: subtotal + ppn, ppnPercentage };
-  }, [project?.rab_items, settingsData]);
+  }, [project?.rab_items, project?.ppn_percentage, isDraft, settingsData]);
 
   const rabByKategori = useMemo(() => {
     if (!project?.rab_items) return {};
@@ -326,7 +342,18 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
                 <span className="font-bold">{formatCurrency(calculations.subtotal)}</span>
               </div>
               <div className="flex justify-between">
-                <span>PPN ({calculations.ppnPercentage}%):</span>
+                <span className="flex items-center gap-2">
+                  PPN ({calculations.ppnPercentage}%):
+                  {isDraft ? (
+                    <span className="px-2 py-0.5 text-xs font-semibold rounded bg-green-100 text-green-700" title="Nilai PPN mengikuti settings (live update)">
+                      LIVE
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 text-xs font-semibold rounded bg-gray-100 text-gray-700" title="Nilai PPN di-freeze saat submit">
+                      FROZEN
+                    </span>
+                  )}
+                </span>
                 <span className="font-semibold">{formatCurrency(calculations.ppn)}</span>
               </div>
               <div className="border-t pt-2 flex justify-between text-xl">

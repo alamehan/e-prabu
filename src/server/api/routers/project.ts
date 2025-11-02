@@ -369,11 +369,22 @@ export const projectRouter = createTRPCRouter({
       // Convert relational data to snapshot for data integrity
       await freezeRABItems(ctx, input.id);
 
+      // FREEZE TAX SETTINGS (PPN & Jasa Kontraktor)
+      // Snapshot current settings values to ensure document integrity
+      const ppnSetting = await ctx.db.systemSettings.findUnique({
+        where: { key: "ppn_percentage" },
+      });
+      const jasaSetting = await ctx.db.systemSettings.findUnique({
+        where: { key: "jasa_kontraktor_percentage" },
+      });
+
       const updatedProject = await ctx.db.project.update({
         where: { id: input.id },
         data: {
           status: "MENUNGGU_APPROVAL",
           submitted_at: new Date(),
+          ppn_percentage: ppnSetting ? parseFloat(ppnSetting.value) : 11,
+          jasa_kontraktor_percentage: jasaSetting ? parseFloat(jasaSetting.value) : 10,
         },
       });
 
@@ -382,7 +393,7 @@ export const projectRouter = createTRPCRouter({
         data: {
           user_id: ctx.session.user.id,
           activity_type: "SUBMIT_PROJECT",
-          description: `Mengirim proyek ${project.name} untuk approval. RAB items di-freeze.`,
+          description: `Mengirim proyek ${project.name} untuk approval. RAB items & tax settings di-freeze (PPN: ${updatedProject.ppn_percentage}%, Jasa: ${updatedProject.jasa_kontraktor_percentage}%).`,
           details_before: project,
           details_after: updatedProject,
         },

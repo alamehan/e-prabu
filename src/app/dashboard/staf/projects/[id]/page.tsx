@@ -6,22 +6,46 @@ import { api } from "~/trpc/react";
 import { RABBuilder } from "~/components/rab/rab-builder";
 import { ProjectInfo } from "~/components/project/project-info";
 import { ChecklistForm } from "~/components/project/checklist-form";
+import { generateRABPDF } from "~/components/pdf/rab-pdf";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { ArrowLeft, AlertCircle, FolderOpen } from "lucide-react";
+import { ArrowLeft, AlertCircle, FolderOpen, Printer } from "lucide-react";
+import { toast } from "sonner";
 
 export default function ProjectDetailPage() {
   const router = useRouter();
   const params = useParams();
   const projectId = params.id as string;
   const [selectedTab, setSelectedTab] = useState("rab");
+  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
 
   const { data: project, isLoading, refetch } = api.project.getById.useQuery({ id: projectId });
 
   const isDraft = project?.status === "DRAFT";
   const isLocked = !isDraft;
   const showChecklistTab = project?.status === "PROYEK_AKTIF" || project?.status === "PROYEK_SELESAI";
+
+  const handlePrintRAB = async () => {
+    if (!project) return;
+    
+    setIsGeneratingPDF(true);
+    toast.loading("Generating PDF...", { id: "pdf-generation" });
+    
+    try {
+      const result = await generateRABPDF(project);
+      
+      if (result.success) {
+        toast.success(`PDF berhasil diunduh: ${result.filename}`, { id: "pdf-generation" });
+      } else {
+        toast.error(`Gagal generate PDF: ${result.error}`, { id: "pdf-generation" });
+      }
+    } catch (error) {
+      toast.error("Terjadi kesalahan saat generate PDF", { id: "pdf-generation" });
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  };
 
   const getStatusBadge = (status: string): { label: string; className: string } => {
     const config: Record<string, { label: string; className: string }> = {
@@ -80,7 +104,19 @@ export default function ProjectDetailPage() {
             <p className="text-slate-600 text-sm">📍 {project.location}</p>
           </div>
         </div>
-        <Badge className={statusBadge.className}>{statusBadge.label}</Badge>
+        <div className="flex items-center gap-2">
+          {!isDraft && (
+            <Button
+              variant="outline"
+              onClick={handlePrintRAB}
+              disabled={isGeneratingPDF}
+            >
+              <Printer className="h-4 w-4 mr-2" />
+              {isGeneratingPDF ? "Generating..." : "Print RAB"}
+            </Button>
+          )}
+          <Badge className={statusBadge.className}>{statusBadge.label}</Badge>
+        </div>
       </div>
 
       {/* Locked Banner */}
@@ -106,7 +142,7 @@ export default function ProjectDetailPage() {
 
         {/* Tab: Informasi Proyek */}
         <TabsContent value="info">
-          <ProjectInfo project={project} />
+          <ProjectInfo project={project} onUpdate={refetch} />
         </TabsContent>
 
         {/* Tab: Detail RAB */}

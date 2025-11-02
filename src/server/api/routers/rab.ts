@@ -559,6 +559,23 @@ export const rabRouter = createTRPCRouter({
   getRABTotals: protectedProcedure
     .input(z.object({ project_id: z.string().cuid() }))
     .query(async ({ ctx, input }) => {
+      // Get project to check status and frozen tax values
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.project_id },
+        select: {
+          status: true,
+          ppn_percentage: true,
+          jasa_kontraktor_percentage: true,
+        },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
       // Get all RAB items for project
       const rabItems = await ctx.db.rABItem.findMany({
         where: {
@@ -569,12 +586,18 @@ export const rabRouter = createTRPCRouter({
         },
       });
 
-      // Get PPN percentage from SystemSettings
-      const ppnSetting = await ctx.db.systemSettings.findUnique({
-        where: { key: "ppn_percentage" },
-      });
-
-      const ppn_percentage = ppnSetting ? parseFloat(ppnSetting.value) : 11;
+      // Determine PPN percentage:
+      // - DRAFT: Use live settings (can change)
+      // - Non-DRAFT: Use frozen values (document integrity)
+      let ppn_percentage: number;
+      if (project.status === "DRAFT") {
+        const ppnSetting = await ctx.db.systemSettings.findUnique({
+          where: { key: "ppn_percentage" },
+        });
+        ppn_percentage = ppnSetting ? parseFloat(ppnSetting.value) : 11;
+      } else {
+        ppn_percentage = project.ppn_percentage ? Number(project.ppn_percentage) : 11;
+      }
 
       // Calculate totals
       const totals = calculateRABTotals(rabItems, ppn_percentage);
@@ -631,18 +654,36 @@ async function recalculateProjectTotalTx(
   tx: any,
   projectId: string
 ): Promise<void> {
+  // Get project to check status and frozen tax values
+  const project = await tx.project.findUnique({
+    where: { id: projectId },
+    select: {
+      status: true,
+      ppn_percentage: true,
+      jasa_kontraktor_percentage: true,
+    },
+  });
+
+  if (!project) return;
+
   // Get all RAB items for project
   const rabItems = await tx.rABItem.findMany({
     where: { project_id: projectId },
     select: { jumlah_biaya: true },
   });
 
-  // Get PPN percentage
-  const ppnSetting = await tx.systemSettings.findUnique({
-    where: { key: "ppn_percentage" },
-  });
-
-  const ppn_percentage = ppnSetting ? parseFloat(ppnSetting.value) : 11;
+  // Determine PPN percentage:
+  // - DRAFT: Use live settings (can change)
+  // - Non-DRAFT: Use frozen values (document integrity)
+  let ppn_percentage: number;
+  if (project.status === "DRAFT") {
+    const ppnSetting = await tx.systemSettings.findUnique({
+      where: { key: "ppn_percentage" },
+    });
+    ppn_percentage = ppnSetting ? parseFloat(ppnSetting.value) : 11;
+  } else {
+    ppn_percentage = project.ppn_percentage ? Number(project.ppn_percentage) : 11;
+  }
 
   // Calculate grand total
   const { grand_total } = calculateRABTotals(rabItems, ppn_percentage);
@@ -661,18 +702,36 @@ async function recalculateProjectTotal(
   ctx: any,
   projectId: string
 ): Promise<void> {
+  // Get project to check status and frozen tax values
+  const project = await ctx.db.project.findUnique({
+    where: { id: projectId },
+    select: {
+      status: true,
+      ppn_percentage: true,
+      jasa_kontraktor_percentage: true,
+    },
+  });
+
+  if (!project) return;
+
   // Get all RAB items for project
   const rabItems = await ctx.db.rABItem.findMany({
     where: { project_id: projectId },
     select: { jumlah_biaya: true },
   });
 
-  // Get PPN percentage
-  const ppnSetting = await ctx.db.systemSettings.findUnique({
-    where: { key: "ppn_percentage" },
-  });
-
-  const ppn_percentage = ppnSetting ? parseFloat(ppnSetting.value) : 11;
+  // Determine PPN percentage:
+  // - DRAFT: Use live settings (can change)
+  // - Non-DRAFT: Use frozen values (document integrity)
+  let ppn_percentage: number;
+  if (project.status === "DRAFT") {
+    const ppnSetting = await ctx.db.systemSettings.findUnique({
+      where: { key: "ppn_percentage" },
+    });
+    ppn_percentage = ppnSetting ? parseFloat(ppnSetting.value) : 11;
+  } else {
+    ppn_percentage = project.ppn_percentage ? Number(project.ppn_percentage) : 11;
+  }
 
   // Calculate grand total
   const { grand_total } = calculateRABTotals(rabItems, ppn_percentage);
