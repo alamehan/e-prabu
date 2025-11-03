@@ -112,6 +112,24 @@ export const projectRouter = createTRPCRouter({
                   sort_order: "asc",
                 },
               },
+              pekerjaan: {
+                include: {
+                  kategori: true,
+                  satuan: true,
+                  ahs_components: {
+                    include: {
+                      resource: {
+                        include: {
+                          satuan: true,
+                        },
+                      },
+                    },
+                    orderBy: {
+                      sort_order: "asc",
+                    },
+                  },
+                },
+              },
             },
             orderBy: {
               sort_order: "asc",
@@ -385,6 +403,7 @@ export const projectRouter = createTRPCRouter({
           submitted_at: new Date(),
           ppn_percentage: ppnSetting ? parseFloat(ppnSetting.value) : 11,
           jasa_kontraktor_percentage: jasaSetting ? parseFloat(jasaSetting.value) : 10,
+          rejection_reason: null, // Clear previous rejection reason on re-submit
         },
       });
 
@@ -718,5 +737,66 @@ export const projectRouter = createTRPCRouter({
       });
 
       return { success: true };
+    }),
+
+  // ==========================================
+  // 11. RECALCULATE ALL DRAFT PROJECTS
+  // ==========================================
+  // Called when PPN or Jasa Kontraktor settings change
+  // Updates total_rab_value for all DRAFT projects to reflect new tax rates
+  recalculateAllDraftProjects: protectedProcedure
+    .mutation(async ({ ctx }) => {
+      const isAtasan = ctx.session.user.role.name === "Atasan";
+
+      if (!isAtasan) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Hanya Atasan yang dapat merecalculate draft projects",
+        });
+      }
+
+      // Get all DRAFT projects
+      const draftProjects = await ctx.db.project.findMany({
+        where: { status: "DRAFT" },
+        include: {
+          rab_items: {
+            select: { jumlah_biaya: true },
+          },
+        },
+      });
+
+      // Get current PPN setting
+      const ppnSetting = await ctx.db.systemSettings.findUnique({
+        where: { key: "ppn_percentage" },
+      });
+      const ppn_percentage = ppnSetting ? parseFloat(ppnSetting.value) : 11;
+
+      let updatedCount = 0;
+
+      // Recalculate each DRAFT project
+      for (const project of draftProjects) {
+        const subtotal = project.rab_items.reduce((sum, item) => {
+          const value = typeof item.jumlah_biaya === "object" 
+            ? parseFloat(item.jumlah_biaya.toString()) 
+            : Number(item.jumlah_biaya);
+          return sum + value;
+        }, 0);
+
+        const ppn = subtotal * (ppn_percentage / 100);
+        const grand_total = subtotal + ppn;
+
+        await ctx.db.project.update({
+          where: { id: project.id },
+          data: { total_rab_value: grand_total },
+        });
+
+        updatedCount++;
+      }
+
+      return { 
+        success: true, 
+        updated_count: updatedCount,
+        ppn_percentage 
+      };
     }),
 });

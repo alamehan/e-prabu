@@ -28,6 +28,7 @@ type AHSBuilderDialogProps = {
 };
 
 export function AHSBuilderDialog({ open, onOpenChange, pekerjaanId, pekerjaanName }: AHSBuilderDialogProps) {
+  const utils = api.useUtils();
   // Separate state for each resource type
   const [selectedUpahId, setSelectedUpahId] = useState("");
   const [upahCoefficient, setUpahCoefficient] = useState("");
@@ -44,6 +45,7 @@ export function AHSBuilderDialog({ open, onOpenChange, pekerjaanId, pekerjaanNam
   const { data: upahList = [] } = api.masterData.getResourceAll.useQuery({ type: "UPAH" });
   const { data: bahanList = [] } = api.masterData.getResourceAll.useQuery({ type: "BAHAN" });
   const { data: alatList = [] } = api.masterData.getResourceAll.useQuery({ type: "ALAT" });
+  const { data: settingsData } = api.settings.getAll.useQuery();
 
   const createComponent = api.masterData.createAHSComponent.useMutation({
     onSuccess: () => {
@@ -66,8 +68,10 @@ export function AHSBuilderDialog({ open, onOpenChange, pekerjaanId, pekerjaanNam
   });
 
   const recalculateMutation = api.masterData.recalculateUnitPrice.useMutation({
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       toast.success(`Unit price berhasil dihitung: ${formatCurrency(data.unit_price)}`);
+      // Refresh master pekerjaan list to update table
+      await utils.masterData.getPekerjaanAll.invalidate();
       onOpenChange(false);
     },
     onError: (error) => {
@@ -80,13 +84,17 @@ export function AHSBuilderDialog({ open, onOpenChange, pekerjaanId, pekerjaanNam
   const alatComponents = components.filter((c) => c.resource.type === "ALAT");
 
   const breakdown = useMemo(() => {
+    const jasaPercentage = settingsData?.jasa_kontraktor_percentage 
+      ? parseFloat(settingsData.jasa_kontraktor_percentage) 
+      : 10;
     return calculateAHSUnitPrice(
       components.map((c) => ({
         resource: { type: c.resource.type, price: c.resource.price },
         coefficient: c.coefficient,
-      }))
+      })),
+      jasaPercentage
     );
-  }, [components]);
+  }, [components, settingsData]);
 
   const handleAddUpah = () => {
     if (!selectedUpahId || !upahCoefficient) return;
@@ -279,9 +287,17 @@ export function AHSBuilderDialog({ open, onOpenChange, pekerjaanId, pekerjaanNam
             <div className="mt-3 text-right font-semibold">Subtotal Alat: {formatCurrency(breakdown.alat_subtotal)}</div>
           </div>
 
-          {/* Total */}
-          <div className="bg-slate-100 rounded-lg p-4">
-            <div className="flex justify-between items-center text-xl font-bold">
+          {/* Totals */}
+          <div className="bg-slate-100 rounded-lg p-4 space-y-2">
+            <div className="flex justify-between items-center text-lg">
+              <span className="font-semibold">Subtotal:</span>
+              <span className="font-bold">{formatCurrency(breakdown.subtotal)}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-purple-700 font-semibold">Jasa Kontraktor ({breakdown.jasa_kontraktor_percentage}%):</span>
+              <span className="font-semibold text-purple-700">{formatCurrency(breakdown.jasa_kontraktor)}</span>
+            </div>
+            <div className="border-t pt-2 flex justify-between items-center text-xl font-bold">
               <span>Total Unit Price:</span>
               <span className="text-green-700">{formatCurrency(breakdown.total_unit_price)}</span>
             </div>

@@ -762,17 +762,21 @@ export const masterDataRouter = createTRPCRouter({
         data: input,
       });
 
-      // Auto-recalculate pekerjaan unit_price
-      await recalculatePekerjaanUnitPrice(ctx, input.pekerjaan_id);
+      // NO auto-recalculate - user must click "Simpan & Hitung" manually
+      // This prevents unwanted table updates when user just previews changes
 
-      await ctx.db.activityLog.create({
-        data: {
-          user_id: ctx.session.user.id,
-          activity_type: "CREATE_AHS_COMPONENT",
-          description: `Menambah komponen AHS untuk pekerjaan`,
-          details_after: component,
-        },
-      });
+      try {
+        await ctx.db.activityLog.create({
+          data: {
+            user_id: ctx.session.user.id,
+            activity_type: "CREATE_AHS_COMPONENT",
+            description: `Menambah komponen AHS untuk pekerjaan`,
+            details_after: component,
+          },
+        });
+      } catch (logError) {
+        console.warn("Failed to create activity log (non-critical):", logError);
+      }
 
       return component;
     }),
@@ -798,18 +802,21 @@ export const masterDataRouter = createTRPCRouter({
         data,
       });
 
-      // Auto-recalculate pekerjaan unit_price
-      await recalculatePekerjaanUnitPrice(ctx, existing.pekerjaan_id);
+      // NO auto-recalculate - user must click "Simpan & Hitung" manually
 
-      await ctx.db.activityLog.create({
-        data: {
-          user_id: ctx.session.user.id,
-          activity_type: "UPDATE_AHS_COMPONENT",
-          description: `Mengubah komponen AHS`,
-          details_before: existing,
-          details_after: updated,
-        },
-      });
+      try {
+        await ctx.db.activityLog.create({
+          data: {
+            user_id: ctx.session.user.id,
+            activity_type: "UPDATE_AHS_COMPONENT",
+            description: `Mengubah komponen AHS`,
+            details_before: existing,
+            details_after: updated,
+          },
+        });
+      } catch (logError) {
+        console.warn("Failed to create activity log (non-critical):", logError);
+      }
 
       return updated;
     }),
@@ -834,17 +841,20 @@ export const masterDataRouter = createTRPCRouter({
         where: { id: input.id },
       });
 
-      // Auto-recalculate pekerjaan unit_price
-      await recalculatePekerjaanUnitPrice(ctx, pekerjaanId);
+      // NO auto-recalculate - user must click "Simpan & Hitung" manually
 
-      await ctx.db.activityLog.create({
-        data: {
-          user_id: ctx.session.user.id,
-          activity_type: "DELETE_AHS_COMPONENT",
-          description: `Menghapus komponen AHS`,
-          details_before: component,
-        },
-      });
+      try {
+        await ctx.db.activityLog.create({
+          data: {
+            user_id: ctx.session.user.id,
+            activity_type: "DELETE_AHS_COMPONENT",
+            description: `Menghapus komponen AHS`,
+            details_before: component,
+          },
+        });
+      } catch (logError) {
+        console.warn("Failed to create activity log (non-critical):", logError);
+      }
 
       return { message: "Komponen AHS berhasil dihapus" };
     }),
@@ -875,17 +885,22 @@ export const masterDataRouter = createTRPCRouter({
       // Sync price change to DRAFT RAB items
       const syncedCount = await syncMasterDataToDraftRABs(ctx, input.pekerjaan_id);
 
-      await ctx.db.activityLog.create({
-        data: {
-          user_id: ctx.session.user.id,
-          activity_type: "RECALCULATE_UNIT_PRICE",
-          description: `Menghitung ulang harga satuan pekerjaan: ${pekerjaan.name}. Sync ke ${syncedCount} RAB DRAFT.`,
-          details_before: { unit_price: pekerjaan.unit_price },
-          details_after: { unit_price: newUnitPrice },
-        },
-      });
+      // Activity log (optional - skip if error to not block recalculation)
+      try {
+        await ctx.db.activityLog.create({
+          data: {
+            user_id: ctx.session.user.id,
+            activity_type: "RECALCULATE_UNIT_PRICE",
+            description: `Menghitung ulang harga satuan pekerjaan: ${pekerjaan.name}. Sync ke ${syncedCount} RAB DRAFT.`,
+            details_before: { unit_price: pekerjaan.unit_price },
+            details_after: { unit_price: newUnitPrice },
+          },
+        });
+      } catch (logError) {
+        console.warn("Failed to create activity log (non-critical):", logError);
+      }
 
-      return { unit_price: newUnitPrice };
+      return { unit_price: newUnitPrice, synced_count: syncedCount };
     }),
 });
 
@@ -911,7 +926,13 @@ async function recalculatePekerjaanUnitPrice(
     return 0;
   }
 
-  // Calculate unit price from AHS components
+  // Get jasa kontraktor percentage from settings
+  const jasaSetting = await ctx.db.systemSettings.findUnique({
+    where: { key: "jasa_kontraktor_percentage" },
+  });
+  const jasaPercentage = jasaSetting ? parseFloat(jasaSetting.value) : 10;
+
+  // Calculate unit price from AHS components (including jasa kontraktor)
   const breakdown = calculateAHSUnitPrice(
     pekerjaan.ahs_components.map((comp: any) => ({
       resource: {
@@ -919,10 +940,11 @@ async function recalculatePekerjaanUnitPrice(
         price: comp.resource.price,
       },
       coefficient: comp.coefficient,
-    }))
+    })),
+    jasaPercentage
   );
 
-  // Update pekerjaan with new unit price
+  // Update pekerjaan with new unit price (subtotal + jasa kontraktor)
   await ctx.db.masterPekerjaan.update({
     where: { id: pekerjaanId },
     data: { unit_price: breakdown.total_unit_price },

@@ -97,19 +97,25 @@ export interface AHSBreakdown {
   upah_subtotal: number;
   bahan_subtotal: number;
   alat_subtotal: number;
+  subtotal: number;
+  jasa_kontraktor: number;
+  jasa_kontraktor_percentage: number;
   total_unit_price: number;
 }
 
 /**
  * Calculate AHS unit price from components
  * Formula: Σ(resource.price × coefficient) per type
- * Total = Upah + Bahan + Alat
+ * Subtotal = Upah + Bahan + Alat
+ * Jasa Kontraktor = Subtotal × (jasa_percentage / 100)
+ * Total = Subtotal + Jasa Kontraktor
  */
 export function calculateAHSUnitPrice(
   components: Array<{
     resource: { type: string; price: number | Decimal };
     coefficient: number | Decimal;
-  }>
+  }>,
+  jasa_kontraktor_percentage: number = 10
 ): AHSBreakdown {
   let upah_subtotal = 0;
   let bahan_subtotal = 0;
@@ -133,12 +139,17 @@ export function calculateAHSUnitPrice(
     }
   });
 
-  const total_unit_price = upah_subtotal + bahan_subtotal + alat_subtotal;
+  const subtotal = upah_subtotal + bahan_subtotal + alat_subtotal;
+  const jasa_kontraktor = subtotal * (jasa_kontraktor_percentage / 100);
+  const total_unit_price = subtotal + jasa_kontraktor;
 
   return {
     upah_subtotal,
     bahan_subtotal,
     alat_subtotal,
+    subtotal,
+    jasa_kontraktor,
+    jasa_kontraktor_percentage,
     total_unit_price,
   };
 }

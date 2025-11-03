@@ -604,6 +604,63 @@ export const rabRouter = createTRPCRouter({
 
       return totals;
     }),
+
+  // ==========================================
+  // 10. BULK UPDATE CATEGORY
+  // ==========================================
+  bulkUpdateCategory: protectedProcedure
+    .input(
+      z.object({
+        project_id: z.string().cuid(),
+        old_category: z.string(),
+        new_category: z.string(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      // Verify user owns the project or is Atasan
+      const project = await ctx.db.project.findUnique({
+        where: { id: input.project_id },
+      });
+
+      if (!project) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proyek tidak ditemukan",
+        });
+      }
+
+      const isAtasan = ctx.session.user.role.name === "Atasan";
+      if (!isAtasan && project.owner_id !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Anda tidak memiliki akses ke proyek ini",
+        });
+      }
+
+      // Only allow updates for DRAFT projects
+      if (project.status !== "DRAFT") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Kategori hanya dapat diubah untuk proyek dengan status DRAFT",
+        });
+      }
+
+      // Update all RAB items with the old category to new category
+      const result = await ctx.db.rABItem.updateMany({
+        where: {
+          project_id: input.project_id,
+          kategori_rab: input.old_category,
+        },
+        data: {
+          kategori_rab: input.new_category,
+        },
+      });
+
+      return {
+        success: true,
+        updated_count: result.count,
+      };
+    }),
 });
 
 // ==========================================

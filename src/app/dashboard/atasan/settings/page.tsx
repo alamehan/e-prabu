@@ -30,13 +30,21 @@ export default function SettingsPage() {
 
   // Query settings
   const { data: settings, isLoading } = api.settings.getAll.useQuery();
+  const utils = api.useUtils();
 
   // Update mutation
   const updateMutation = api.settings.update.useMutation({
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success("Pengaturan berhasil diperbarui");
       setShowConfirmDialog(false);
       setPendingChanges(null);
+      
+      // Invalidate all related queries to refetch with new settings
+      await utils.settings.invalidate(); // Settings themselves
+      await utils.project.invalidate();  // Project data
+      await utils.masterData.invalidate(); // Master data
+      
+      toast.info("Data proyek diperbarui dengan pengaturan baru");
     },
     onError: (error) => {
       toast.error("Gagal memperbarui pengaturan", {

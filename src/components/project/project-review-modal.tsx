@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Eye, CheckCircle2, AlertCircle, Printer } from "lucide-react";
+import { CheckCircle2, AlertCircle, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { generateRABPDF } from "~/components/pdf/rab-pdf";
 import {
@@ -9,10 +9,10 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
 } from "~/components/ui/dialog";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -21,9 +21,9 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
-import { formatCurrency } from "~/lib/utils";
 import { ApproveDialog } from "./approve-dialog";
 import { RejectDialog } from "./reject-dialog";
+import { RABReadOnlyView } from "~/components/rab/rab-readonly-view";
 import type { RouterOutputs } from "~/trpc/react";
 
 type ProjectWithDetails = RouterOutputs["project"]["getById"];
@@ -46,10 +46,13 @@ export function ProjectReviewModal({
   const [showApproveDialog, setShowApproveDialog] = useState(false);
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [activeTab, setActiveTab] = useState("info");
 
   if (!project) return null;
 
   const canApproveOrReject = project.status === "MENUNGGU_APPROVAL";
+  const hasChecklist = (project.checklist_items?.length ?? 0) > 0 && 
+    (project.status === "PROYEK_AKTIF" || project.status === "PROYEK_SELESAI");
 
   const handlePrintRAB = async () => {
     setIsGeneratingPDF(true);
@@ -91,134 +94,154 @@ export function ProjectReviewModal({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-6xl max-h-[90vh] overflow-hidden flex flex-col">
           <DialogHeader>
-            <DialogTitle>Detail Proyek</DialogTitle>
-            <DialogDescription>
-              Review detail informasi proyek dan RAB
-            </DialogDescription>
+            <DialogTitle>Detail Proyek: {project.name}</DialogTitle>
           </DialogHeader>
 
-          <div className="space-y-6">
-            {/* Project Information */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-semibold">Informasi Proyek</h3>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <p className="text-sm text-slate-600">Nama Proyek</p>
-                  <p className="font-medium">{project.name}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-600">Status</p>
-                  <StatusBadge status={project.status} />
-                </div>
-                <div>
-                  <p className="text-sm text-slate-600">Lokasi</p>
-                  <p className="font-medium">{project.location}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-600">Instansi</p>
-                  <p className="font-medium">{project.institution}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-600">Unit/Satker</p>
-                  <p className="font-medium">{project.unit_satker}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-slate-600">Owner</p>
-                  <p className="font-medium">{project.owner.full_name}</p>
-                </div>
-                {project.duration_days && (
-                  <div>
-                    <p className="text-sm text-slate-600">Durasi</p>
-                    <p className="font-medium">{project.duration_days} hari</p>
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col overflow-hidden">
+            <TabsList className="grid w-full grid-cols-3">
+              <TabsTrigger value="info">📋 Info Proyek</TabsTrigger>
+              <TabsTrigger value="rab">💰 RAB</TabsTrigger>
+              <TabsTrigger value="checklist" disabled={!hasChecklist}>
+                ✅ Checklist {!hasChecklist && "(Belum ada)"}
+              </TabsTrigger>
+            </TabsList>
+
+            {/* Tab 1: Project Info */}
+            <TabsContent value="info" className="flex-1 overflow-y-auto space-y-4">
+              <div className="space-y-4">
+                {/* Cover Photo */}
+                {project.cover_photo_url && (
+                  <div className="relative w-full h-48 rounded-lg overflow-hidden">
+                    <img
+                      src={project.cover_photo_url}
+                      alt={project.name}
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                 )}
-                <div className="col-span-2">
-                  <p className="text-sm text-slate-600">Deskripsi</p>
-                  <p className="font-medium">{project.description}</p>
-                </div>
-              </div>
-            </div>
 
-            {/* RAB Table */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-semibold">Rincian Anggaran Biaya (RAB)</h3>
-              {project.rab_items.length > 0 ? (
-                <>
-                  <div className="border rounded-lg">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead className="w-[50px]">No</TableHead>
-                          <TableHead>Uraian Pekerjaan</TableHead>
-                          <TableHead className="text-right">Satuan</TableHead>
-                          <TableHead className="text-right">Harga Satuan</TableHead>
-                          <TableHead className="text-right">Volume</TableHead>
-                          <TableHead className="text-right">Jumlah</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {project.rab_items.map((item, index) => (
-                          <TableRow key={item.id}>
-                            <TableCell>{index + 1}</TableCell>
-                            <TableCell>
-                              <div>
-                                <p className="font-medium">{item.uraian_pekerjaan}</p>
-                                {item.kategori_rab && (
-                                  <p className="text-xs text-slate-500">{item.kategori_rab}</p>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-right">{item.satuan}</TableCell>
-                            <TableCell className="text-right">
-                              {formatCurrency(item.harga_satuan)}
-                            </TableCell>
-                            <TableCell className="text-right">
-                              {(typeof item.volume_total === "object" 
-                                ? parseFloat(item.volume_total.toString()) 
-                                : Number(item.volume_total)).toFixed(2)}
-                            </TableCell>
-                            <TableCell className="text-right font-medium">
-                              {formatCurrency(item.jumlah_biaya)}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                {/* Status & Basic Info */}
+                <div className="flex items-start justify-between">
+                  <div>
+                    <h2 className="text-2xl font-bold">{project.name}</h2>
+                    <p className="text-slate-600 mt-1">{project.location}</p>
                   </div>
+                  <StatusBadge status={project.status} />
+                </div>
 
-                  {/* Totals */}
-                  <div className="flex justify-end">
-                    <div className="w-80 space-y-2 border-t pt-4">
+                {/* Rejection Reason */}
+                {project.rejection_reason && (
+                  <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded">
+                    <p className="text-sm font-semibold text-red-900 mb-1">Alasan Penolakan:</p>
+                    <p className="text-sm text-red-700">{project.rejection_reason}</p>
+                  </div>
+                )}
+
+                {/* Details Grid */}
+                <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-lg">
+                  <div>
+                    <p className="text-sm text-slate-600">Instansi</p>
+                    <p className="font-medium">{project.institution}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-slate-600">Unit/Satker</p>
+                    <p className="font-medium">{project.unit_satker}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-slate-600">Owner</p>
+                    <p className="font-medium">{project.owner.full_name}</p>
+                  </div>
+                  {project.duration_days && (
+                    <div>
+                      <p className="text-sm text-slate-600">Durasi</p>
+                      <p className="font-medium">{project.duration_days} hari</p>
+                    </div>
+                  )}
+                  {project.approved_by && (
+                    <div>
+                      <p className="text-sm text-slate-600">Disetujui oleh</p>
+                      <p className="font-medium">{project.approved_by.full_name}</p>
+                    </div>
+                  )}
+                  <div className="col-span-2">
+                    <p className="text-sm text-slate-600">Deskripsi</p>
+                    <p className="font-medium">{project.description}</p>
+                  </div>
+                </div>
+
+                {/* Timeline */}
+                <div className="bg-white p-4 rounded-lg border">
+                  <h3 className="font-semibold mb-3">Timeline</h3>
+                  <div className="space-y-2 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Dibuat:</span>
+                      <span className="font-medium">
+                        {new Date(project.created_at).toLocaleString("id-ID", {
+                          day: "numeric",
+                          month: "long",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                    {project.submitted_at && (
                       <div className="flex justify-between">
-                        <span className="text-sm">Subtotal:</span>
-                        <span className="font-medium">{formatCurrency(subtotal)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-sm">PPN {ppnPercentage}%:</span>
-                        <span className="font-medium">{formatCurrency(ppn)}</span>
-                      </div>
-                      <div className="flex justify-between border-t pt-2">
-                        <span className="font-semibold">Total RAB:</span>
-                        <span className="text-lg font-bold text-green-600">
-                          {formatCurrency(grandTotal)}
+                        <span className="text-slate-600">Disubmit:</span>
+                        <span className="font-medium">
+                          {new Date(project.submitted_at).toLocaleString("id-ID", {
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
                         </span>
                       </div>
-                    </div>
+                    )}
+                    {project.approved_at && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Disetujui:</span>
+                        <span className="font-medium">
+                          {new Date(project.approved_at).toLocaleString("id-ID", {
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </div>
+                    )}
+                    {project.completed_at && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Selesai:</span>
+                        <span className="font-medium">
+                          {new Date(project.completed_at).toLocaleString("id-ID", {
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                </>
-              ) : (
-                <div className="text-center py-8 text-slate-500">
-                  Belum ada item RAB
                 </div>
-              )}
-            </div>
+              </div>
+            </TabsContent>
 
-            {/* Checklist Results (if completed) */}
-            {project.status === "PROYEK_SELESAI" && (project.checklist_items?.length ?? 0) > 0 && (
+            {/* Tab 2: RAB */}
+            <TabsContent value="rab" className="flex-1 overflow-y-auto">
+              <RABReadOnlyView project={project} />
+            </TabsContent>
+
+            {/* Tab 3: Checklist */}
+            <TabsContent value="checklist" className="flex-1 overflow-y-auto">
               <div className="space-y-4">
-                <h3 className="text-lg font-semibold">Hasil Checklist</h3>
                 <div className="rounded-lg border bg-white overflow-hidden">
                   <Table>
                     <TableHeader>
@@ -262,11 +285,11 @@ export function ProjectReviewModal({
                   </Table>
                 </div>
               </div>
-            )}
-          </div>
+            </TabsContent>
+          </Tabs>
 
           {/* Action Buttons */}
-          <div className="flex justify-between items-center pt-4 border-t">
+          <div className="flex justify-between items-center pt-4 border-t mt-4">
             <Button
               variant="outline"
               onClick={handlePrintRAB}

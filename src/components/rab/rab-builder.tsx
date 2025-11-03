@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { api } from "~/trpc/react";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog";
@@ -11,9 +11,13 @@ import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
-import { Plus, Trash2, Send, AlertCircle } from "lucide-react";
+import { Badge } from "~/components/ui/badge";
+import { Plus, Trash2, Send, AlertCircle, Settings, Eye } from "lucide-react";
 import { formatCurrency } from "~/lib/utils";
 import { toast } from "sonner";
+import { CategoryManagementModal } from "./category-management-modal";
+import { MasterSelectionModal } from "./master-selection-modal";
+import { AHSDetailModal } from "./ahs-detail-modal";
 
 interface RABBuilderProps {
   project: any;
@@ -35,11 +39,55 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
     satuan: "",
     kategori_rab: "",
   });
+  
+  // New state for enhanced features
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [showMasterModal, setShowMasterModal] = useState(false);
+  const [currentCategory, setCurrentCategory] = useState<string>("");
+  const [categories, setCategories] = useState<Array<{id: string; name: string; isDefault: boolean}>>([]);
+  const [ahsModalPekerjaan, setAhsModalPekerjaan] = useState<any>(null);
 
   const { data: settingsData } = api.settings.getAll.useQuery();
   const { data: kategoriList = [] } = api.masterData.getKategoriPekerjaanAll.useQuery();
   const { data: masterPekerjaan = [] } = api.masterData.getPekerjaanAll.useQuery();
   const { data: satuanList = [] } = api.masterData.getSatuanAll.useQuery();
+
+  // Initialize categories from project RAB items ONLY (not from master)
+  // This ensures renamed categories persist correctly
+  useEffect(() => {
+    if (categories.length === 0 && project.rab_items.length > 0) {
+      // Get unique categories from project's RAB items (these are persisted!)
+      const projectCategories = new Set<string>();
+      project.rab_items.forEach((item: any) => {
+        if (item.kategori_rab) {
+          projectCategories.add(item.kategori_rab);
+        }
+      });
+
+      // ONLY show categories that are ACTUALLY USED in the project
+      // This prevents master categories from reappearing after rename
+      const projectOnlyCategories: Array<{id: string; name: string; isDefault: boolean}> = [];
+      
+      projectCategories.forEach((catName) => {
+        projectOnlyCategories.push({
+          id: `project-${catName}`,
+          name: catName,
+          isDefault: false, // All are project-specific
+        });
+      });
+
+      setCategories(projectOnlyCategories);
+    }
+    // When project has no items yet, initialize from master data
+    else if (kategoriList.length > 0 && categories.length === 0 && project.rab_items.length === 0) {
+      const defaultCategories = kategoriList.map((k: any) => ({
+        id: k.id,
+        name: k.name,
+        isDefault: true,
+      }));
+      setCategories(defaultCategories);
+    }
+  }, [kategoriList, categories.length, project.rab_items]);
 
   const addRabItemMutation = api.rab.createItem.useMutation({
     onSuccess: () => {
@@ -132,6 +180,11 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
     }, {});
   }, [project?.rab_items]);
 
+  // Track which categories have items
+  const usedCategories = useMemo(() => {
+    return new Set(Object.keys(rabByKategori));
+  }, [rabByKategori]);
+
   const handleAddFromMaster = () => {
     if (selectedMasterPekerjaan.size === 0) {
       toast.error("Pilih minimal 1 pekerjaan");
@@ -150,14 +203,17 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
           uraian_pekerjaan: pekerjaan.name,
           satuan: pekerjaan.satuan?.symbol || pekerjaan.satuan?.name || "-",
           harga_satuan: hargaSatuan,
-          kategori_rab: pekerjaan.kategori?.name || "Lainnya",
+          kategori_rab: currentCategory || pekerjaan.kategori?.name || "Lainnya",
         });
       }).filter(Boolean)
-    );
+    ).then(() => {
+      setShowMasterModal(false);
+      setSelectedMasterPekerjaan(new Set());
+    });
   };
 
   const handleAddManual = () => {
-    if (!manualForm.uraian_pekerjaan || !manualForm.harga_satuan || !manualForm.satuan || !manualForm.kategori_rab) {
+    if (!manualForm.uraian_pekerjaan || !manualForm.harga_satuan || !manualForm.satuan) {
       toast.error("Semua field wajib diisi");
       return;
     }
@@ -166,8 +222,27 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
       uraian_pekerjaan: manualForm.uraian_pekerjaan,
       satuan: manualForm.satuan,
       harga_satuan: parseFloat(manualForm.harga_satuan),
-      kategori_rab: manualForm.kategori_rab,
+      kategori_rab: currentCategory,
     });
+    setShowAddModal(false);
+    setManualForm({
+      uraian_pekerjaan: "",
+      harga_satuan: "",
+      satuan: "",
+      kategori_rab: "",
+    });
+  };
+
+  const handleOpenMasterModal = (categoryName: string) => {
+    setCurrentCategory(categoryName);
+    setShowMasterModal(true);
+  };
+
+  const handleOpenManualModal = (categoryName: string) => {
+    setCurrentCategory(categoryName);
+    setManualForm({ ...manualForm, kategori_rab: categoryName });
+    setAddMode("manual");
+    setShowAddModal(true);
   };
 
   const handleOpenVolumeModal = (item: any) => {
@@ -253,38 +328,54 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
 
       {isDraft && (
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => { setAddMode("master"); setShowAddModal(true); }}>
-            <Plus className="mr-2 h-4 w-4" />Dari Master Data
-          </Button>
-          <Button variant="outline" onClick={() => { setAddMode("manual"); setShowAddModal(true); }}>
-            <Plus className="mr-2 h-4 w-4" />Input Manual
+          <Button variant="outline" onClick={() => setShowCategoryModal(true)}>
+            <Settings className="mr-2 h-4 w-4" />Atur Kategori
           </Button>
         </div>
       )}
 
-      {Object.keys(rabByKategori).length === 0 ? (
+      {/* Show all categories with their items or empty state */}
+      {categories.length === 0 ? (
         <div className="rounded-lg border bg-white p-12 text-center">
           <AlertCircle className="h-12 w-12 text-slate-400 mx-auto mb-4" />
-          <h3 className="text-lg font-semibold mb-2">Belum Ada Item RAB</h3>
-          <p className="text-slate-600">Mulai tambahkan item pekerjaan untuk membuat RAB menggunakan tombol di atas</p>
+          <h3 className="text-lg font-semibold mb-2">Belum Ada Kategori</h3>
+          <p className="text-slate-600">Klik "Atur Kategori" untuk mengelola kategori proyek</p>
         </div>
       ) : (
         <>
-          {Object.entries(rabByKategori).map(([kategori, items]: [string, any]) => (
-            <div key={kategori} className="rounded-lg border bg-white overflow-hidden">
-              <div className="bg-slate-50 px-4 py-3 border-b">
-                <h4 className="font-semibold">{kategori}</h4>
-              </div>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-[50px]">No</TableHead>
-                    <TableHead>Uraian Pekerjaan</TableHead>
-                    <TableHead className="w-[100px]">Satuan</TableHead>
-                    <TableHead className="w-[150px] text-right">Harga Satuan</TableHead>
-                    <TableHead className="w-[100px] text-right">Volume</TableHead>
-                    <TableHead className="w-[150px] text-right">Jumlah Harga</TableHead>
-                    {isDraft && <TableHead className="w-[100px] text-right">Aksi</TableHead>}
+          {categories.map((category) => {
+            const items = rabByKategori[category.name] || [];
+            return (
+              <div key={category.id} className="rounded-lg border bg-white overflow-hidden">
+                <div className="bg-slate-50 px-4 py-3 border-b flex items-center justify-between">
+                  <h4 className="font-semibold">📁 {category.name}</h4>
+                  {isDraft && (
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="outline" onClick={() => handleOpenMasterModal(category.name)}>
+                        <Plus className="mr-2 h-4 w-4" />Dari Master Data
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => handleOpenManualModal(category.name)}>
+                        <Plus className="mr-2 h-4 w-4" />Input Manual
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                {items.length === 0 ? (
+                  <div className="p-8 text-center text-slate-500 text-sm">
+                    Belum ada item dalam kategori ini
+                  </div>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-[50px]">No</TableHead>
+                        <TableHead>Uraian Pekerjaan</TableHead>
+                        <TableHead className="w-[120px]">Asal Data</TableHead>
+                        <TableHead className="w-[100px]">Satuan</TableHead>
+                        <TableHead className="w-[150px] text-right">Harga Satuan</TableHead>
+                        <TableHead className="w-[100px] text-right">Volume</TableHead>
+                        <TableHead className="w-[150px] text-right">Jumlah Harga</TableHead>
+                        {isDraft && <TableHead className="w-[100px] text-right">Aksi</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -294,6 +385,7 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
                     const jumlahBiaya = typeof item.jumlah_biaya === "object" ? parseFloat(item.jumlah_biaya.toString()) : Number(item.jumlah_biaya);
                     const isSynced = isDraft && item.pekerjaan_id; // DRAFT + has pekerjaan_id = live sync
                     const isFrozen = !isDraft && item.pekerjaan_id; // Non-DRAFT + has pekerjaan_id = frozen
+                    const hasAHS = item.pekerjaan?.calculation_type === "AHS";
                     return (
                       <TableRow key={item.id}>
                         <TableCell>{index + 1}</TableCell>
@@ -312,8 +404,28 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
                             )}
                           </div>
                         </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className={item.pekerjaan_id ? "bg-blue-50 text-blue-700" : "bg-gray-50 text-gray-700"}>
+                            {item.pekerjaan_id ? "Master Data" : "Input Manual"}
+                          </Badge>
+                        </TableCell>
                         <TableCell>{item.satuan || "-"}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(hargaSatuan)}</TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <span>{formatCurrency(hargaSatuan)}</span>
+                            {hasAHS && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 w-6 p-0"
+                                onClick={() => setAhsModalPekerjaan(item.pekerjaan)}
+                                title="Lihat detail AHS"
+                              >
+                                <Eye className="h-4 w-4 text-blue-600" />
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
                         <TableCell className="text-right">
                           <Button variant="link" size="sm" onClick={() => handleOpenVolumeModal(item)} disabled={!isDraft} className="p-0 h-auto">
                             {volume.toFixed(2)}
@@ -331,9 +443,11 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
                     );
                   })}
                 </TableBody>
-              </Table>
-            </div>
-          ))}
+                  </Table>
+                )}
+              </div>
+            );
+          })}
 
           <div className="rounded-lg border bg-white p-6">
             <div className="space-y-2">
@@ -370,41 +484,16 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
         </>
       )}
 
-      {/* Add Modal */}
+      {/* Manual Input Modal */}
       <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>{addMode === "master" ? "Tambah dari Master Data" : "Input Manual"}</DialogTitle>
+            <DialogTitle>Input Manual - {currentCategory}</DialogTitle>
+            <DialogDescription>
+              Tambahkan item RAB secara manual untuk kategori {currentCategory}
+            </DialogDescription>
           </DialogHeader>
-          {addMode === "master" ? (
-            <div>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-[50px]"><Checkbox checked={selectedMasterPekerjaan.size === masterPekerjaan.length} onCheckedChange={(checked) => setSelectedMasterPekerjaan(checked ? new Set(masterPekerjaan.map((p: any) => p.id)) : new Set())} /></TableHead>
-                    <TableHead>Nama</TableHead>
-                    <TableHead>Satuan</TableHead>
-                    <TableHead className="text-right">Harga</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {masterPekerjaan.map((p: any) => (
-                    <TableRow key={p.id}>
-                      <TableCell><Checkbox checked={selectedMasterPekerjaan.has(p.id)} onCheckedChange={() => {
-                        const newSet = new Set(selectedMasterPekerjaan);
-                        newSet.has(p.id) ? newSet.delete(p.id) : newSet.add(p.id);
-                        setSelectedMasterPekerjaan(newSet);
-                      }} /></TableCell>
-                      <TableCell>{p.name}</TableCell>
-                      <TableCell>{p.satuan?.symbol || p.satuan?.name || "-"}</TableCell>
-                      <TableCell className="text-right">{formatCurrency(p.unit_price)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : (
-            <form className="space-y-4">
+          <form className="space-y-4">
               <div>
                 <Label>Uraian Pekerjaan *</Label>
                 <Textarea value={manualForm.uraian_pekerjaan} onChange={(e) => setManualForm({ ...manualForm, uraian_pekerjaan: e.target.value })} />
@@ -424,22 +513,10 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
                   </SelectContent>
                 </Select>
               </div>
-              <div>
-                <Label>Kategori *</Label>
-                <Select value={manualForm.kategori_rab} onValueChange={(value) => setManualForm({ ...manualForm, kategori_rab: value })}>
-                  <SelectTrigger><SelectValue placeholder="Pilih kategori" /></SelectTrigger>
-                  <SelectContent>
-                    {kategoriList.map((k: any) => (
-                      <SelectItem key={k.id} value={k.name}>{k.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
             </form>
-          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowAddModal(false)}>Batal</Button>
-            <Button onClick={addMode === "master" ? handleAddFromMaster : handleAddManual}>Tambah</Button>
+            <Button onClick={handleAddManual}>Tambah</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -517,6 +594,42 @@ export function RABBuilder({ project, isDraft, onUpdate }: RABBuilderProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Category Management Modal */}
+      <CategoryManagementModal
+        isOpen={showCategoryModal}
+        onClose={() => setShowCategoryModal(false)}
+        categories={categories}
+        onUpdateCategories={setCategories}
+        usedCategories={usedCategories}
+        projectId={project.id}
+        onProjectUpdate={onUpdate}
+      />
+
+      {/* Master Selection Modal */}
+      <MasterSelectionModal
+        isOpen={showMasterModal}
+        onClose={() => setShowMasterModal(false)}
+        masterPekerjaan={masterPekerjaan}
+        selectedIds={selectedMasterPekerjaan}
+        onToggleSelect={(id) => {
+          const newSet = new Set(selectedMasterPekerjaan);
+          newSet.has(id) ? newSet.delete(id) : newSet.add(id);
+          setSelectedMasterPekerjaan(newSet);
+        }}
+        onSelectAll={(checked) => {
+          setSelectedMasterPekerjaan(checked ? new Set(masterPekerjaan.map((p: any) => p.id)) : new Set());
+        }}
+        onConfirm={handleAddFromMaster}
+        categoryName={currentCategory}
+      />
+
+      {/* AHS Detail Modal */}
+      <AHSDetailModal
+        isOpen={!!ahsModalPekerjaan}
+        onClose={() => setAhsModalPekerjaan(null)}
+        pekerjaan={ahsModalPekerjaan}
+      />
     </div>
   );
 }
